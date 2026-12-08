@@ -1,0 +1,3 @@
+SHOWCASE balance frames=90 id=0 fred=true core=903
+SHOWCASE object-brace frames=90 id=0 fred=true core=903
+SHOWCASE shot frames=90 id=0 fred=true core=903
