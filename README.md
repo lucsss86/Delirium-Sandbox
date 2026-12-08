@@ -4,7 +4,7 @@
 
 # Delirium Sandbox
 
-**A little sandbox about physics, Homers, and questionable decisions.**
+**A little sandbox about physics, Euphoria, and random bs.**
 
 A lightweight Godot playground powered by **Open Delirium++** — our modified native Delirium 0.9.3 SDK.
 
