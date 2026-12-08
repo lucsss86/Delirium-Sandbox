@@ -21,6 +21,12 @@ This started as a physics experiment and somehow became a whole game. Delirium S
 ### Playroom & Physical Homer
 
 <!-- showcase:fred -->
+
+![fred gameplay](docs/showcase/fred.gif)
+
+[MP4 clip](docs/showcase/fred.mp4)
+
+
 The classic playground. Push, pull, throw, grab, freeze and experiment with native balance, stepping, bracing, recovery and reactions. Spawn different bodies, tune their behavior, and see how they handle the exact same situation differently.
 
 **Meet Fred.** Turn on the Fred checkbox in either spawnmenu and new Homers use the periwinkle-blue Fred model. Teams can recolor him; underneath the skin, the same 21-body physical rig is doing the work.
@@ -28,6 +34,12 @@ The classic playground. Push, pull, throw, grab, freeze and experiment with nati
 ### Player Sandbox
 
 <!-- showcase:player -->
+
+![player gameplay](docs/showcase/player.gif)
+
+[MP4 clip](docs/showcase/player.mp4)
+
+
 Actually be the ragdoll. Explore with first- or third-person cameras, run, jump, climb, drive, aim, use the physgun and tools, or dive straight into trouble. Shot reactions can coexist with physical movement and aiming, rather than automatically taking all your controls away. Get-up, active ragdoll, held poses and the dolphin dive give you more ways to play with physics.
 
 There is a proper healthbar, expressive Homer icons, damage, persistent dismemberment and a death screen that is a little too judgmental. **You Ragdolled..**
@@ -35,6 +47,12 @@ There is a proper healthbar, expressive Homer icons, damage, persistent dismembe
 ### AI Homers, Freds & monsters
 
 <!-- showcase:ai -->
+
+![ai gameplay](docs/showcase/ai.gif)
+
+[MP4 clip](docs/showcase/ai.mp4)
+
+
 Make teams fight, give them physically attached weapons, or let smart NPCs hang out in the city. Fighters, swordsmen, lancers, sheriffs, ninjas and other roles have their own combat decisions. NPCs can react to threats, surrender, flee, interact and use vehicles.
 
 Mutated and Distorted Homers bring randomized bodies and relentless combat into the mix. There are spiders, native animal experiments and a body-part editor for adding or spawning physical appendages. Not all of those appendages are part of the native balance solver yet — we're still experimenting.
@@ -42,6 +60,12 @@ Mutated and Distorted Homers bring randomized bodies and relentless combat into 
 ### Animator
 
 <!-- showcase:animator -->
+
+![animator gameplay](docs/showcase/animator.gif)
+
+[MP4 clip](docs/showcase/animator.mp4)
+
+
 Make a pose. Add a key. Let physics take over. Add a muscular key and make the body try to reach it while gravity and contact are still doing their thing.
 
 - Pose keys, **Physics Here** intervals and PSAnimateStable muscular keys.
@@ -54,6 +78,12 @@ It's a physical animation playground as much as it is a sandbox.
 ### Map Maker & contraptions
 
 <!-- showcase:map -->
+
+![map gameplay](docs/showcase/map.gif)
+
+[MP4 clip](docs/showcase/map.mp4)
+
+
 Build a little test chamber or an entire ridiculous obstacle course. Resize geometry, position ramps and platforms, add motion, weld parts, save maps and experiment with the complex-mechanism tools, wiring and sensors. Then let your creations meet a Homer. For science, obviously.
 
 ### Skate 3 mode
