@@ -320,9 +320,9 @@ func client_tick(dt:float)->void:
 	input_clock+=dt
 	if input_clock>=0.05:
 		input_clock=0.0
-		var move:Vector2=Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_W))-float(Input.is_physical_key_pressed(KEY_S)))+host.touch_stick+host.stick
+		var move:Vector2=Vector2(float(PCBindings.down("right"))-float(PCBindings.down("left")),float(PCBindings.down("forward"))-float(PCBindings.down("back")))+host.touch_stick+host.stick
 		if host.frontend_active or (is_instance_valid(host.player_vitals) and host.player_vitals.death_active):move=Vector2.ZERO
-		_input_packet.rpc_id(1,move.limit_length(1.0),host.yaw,Input.is_physical_key_pressed(KEY_SHIFT))
+		_input_packet.rpc_id(1,move.limit_length(1.0),host.yaw,PCBindings.down("sprint"))
 	interpolation=minf(1.0,interpolation+dt/SNAPSHOT_INTERVAL)
 	for local in latest_pose:
 		if not host.agents.has(local):continue
@@ -383,12 +383,12 @@ func client_event(event:InputEvent)->bool:
 	if is_instance_valid(host.player_vitals) and host.player_vitals.death_active:return false
 	if event is InputEventKey:
 		if event.pressed and not event.echo:
-			match event.keycode:
-				KEY_N:request_action("limp")
-				KEY_R:request_action("active")
-				KEY_V:request_action("dive")
-				KEY_J, KEY_SPACE:request_action("jump")
-				KEY_T:request_action("push")
+			match PCBindings.resolve("Player Sandbox",event):
+				"ragdoll":request_action("limp")
+				"active":request_action("active")
+				"dive":request_action("dive")
+				"jump":request_action("jump")
+				"attack","aim_fire":request_action("push")
 		return true
 	if event is InputEventMouseButton:
 		if event.button_index==MOUSE_BUTTON_RIGHT:right_drag=event.pressed

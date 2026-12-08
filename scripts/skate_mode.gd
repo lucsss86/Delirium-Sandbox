@@ -202,7 +202,7 @@ func _hold(a:String,v:bool)->void:
 	else:down.erase(a)
 func _flick(a:String)->void:
 	flick={"Ollie":Vector2(0,1),"Kickflip":Vector2(-0.7,0.7),"Heelflip":Vector2(0.7,0.7)}.get(a,Vector2(0,1));flick_time=0.0
-func _key(k:int,a:String="")->bool:return (not host.free_move and Input.is_physical_key_pressed(k)) or down.has(a)
+func _key(action:String,a:String="")->bool:return (not host.free_move and PCBindings.down(action)) or down.has(a)
 func prewarm_assets()->void:
 	if not asset_root_cache.is_empty() or asset_thread!=null:return
 	asset_lock.lock();asset_total=0;asset_done=0;asset_bytes_done=0;asset_bytes_total=0;asset_started_ms=Time.get_ticks_msec();asset_lock.unlock()
@@ -461,19 +461,19 @@ func _board_pose()->void:
 func _controls(dt:float)->Array:
 	if is_instance_valid(touch_hud) and touch_hud.editing:return [0,0,0,0,0,0,0]
 	var foot:bool=packet.size()==206 and packet[0]>0.5
-	var push:=_key(KEY_W,"Push");var brake:=_key(KEY_S,"Brake")
-	var steer:float=float(_key(KEY_D,"Right"))-float(_key(KEY_A,"Left"))
-	var move_y:float=float(push)-float(brake);var shift:=_key(KEY_SHIFT,"RT");var ctrl:=_key(KEY_CTRL,"LT")
+	var push:=_key("forward","Push");var brake:=_key("back","Brake")
+	var steer:float=float(_key("right","Right"))-float(_key("left","Left"))
+	var move_y:float=float(push)-float(brake);var shift:=_key("sprint","RT");var ctrl:=_key("skate_brake","LT")
 	var bit:int=0
-	if _key(KEY_R) or step_off>0.0:bit|=0x8000
-	if _key(KEY_Z,"LB"):bit|=0x100
-	if _key(KEY_X,"RB"):bit|=0x200
-	if _key(KEY_V):bit|=0x40
-	if _key(KEY_B):bit|=0x80
-	if _key(KEY_UP,"Gesture Up"):bit|=1
-	if _key(KEY_DOWN,"Gesture Down"):bit|=2
-	if _key(KEY_LEFT,"Gesture Left"):bit|=4
-	if _key(KEY_RIGHT,"Gesture Right"):bit|=8
+	if _key("skate_mount") or step_off>0.0:bit|=0x8000
+	if _key("skate_lb","LB"):bit|=0x100
+	if _key("skate_rb","RB"):bit|=0x200
+	if _key("skate_ls"):bit|=0x40
+	if _key("skate_rs"):bit|=0x80
+	if _key("skate_gup","Gesture Up"):bit|=1
+	if _key("skate_gdown","Gesture Down"):bit|=2
+	if _key("skate_gleft","Gesture Left"):bit|=4
+	if _key("skate_gright","Gesture Right"):bit|=8
 	var right:=right_axis if right_touch>=0 else mouse_stick
 	if left_touch>=0:
 		steer=left_axis.x
@@ -486,12 +486,12 @@ func _controls(dt:float)->Array:
 	if foot:
 		shift=shift or down.has("Run");ctrl=ctrl or down.has("Drop")
 		if shift:bit|=0x1000
-		if _key(KEY_SPACE,"Jump") or flick!=Vector2.ZERO:bit|=0x4000
-		rt=255 if (_key(KEY_F,"Board") or down.has("Throw")) else 0
+		if _key("skate_jump","Jump") or flick!=Vector2.ZERO:bit|=0x4000
+		rt=255 if (_key("skate_grab","Board") or down.has("Throw")) else 0
 	else:
 		if push:bit|=0x1000
 		if brake:bit|=0x2000
-		if _key(KEY_F,"Grab"):bit|=0x4000
+		if _key("skate_grab","Grab"):bit|=0x4000
 		move_y=0.0
 	var lx:int=int(steer*32767);var ly:int=int(move_y*32767);var rx:int=int(right.x*32767);var ry:int=int(right.y*32767)
 	var pads:=Input.get_connected_joypads()
@@ -506,16 +506,16 @@ func _controls(dt:float)->Array:
 	return [bit,255 if ctrl else 0,rt,lx,ly,rx,ry]
 func key(event:InputEventKey)->bool:
 	if not active:return false
-	if event.keycode==KEY_J and event.pressed and not event.echo:
-		host._toggle_skate()
-		return true
-	if event.keycode==KEY_R:
+	var a:String=PCBindings.resolve("Skate 3",event)
+	if a=="skate_toggle" and event.pressed and not event.echo:
+		host._toggle_skate();return true
+	if a=="skate_mount":
 		if event.pressed and not event.echo and bailing:toggle_mount()
 		return true
-	if event.keycode in [KEY_SPACE,KEY_Q,KEY_E]:
-		if event.pressed and not event.echo and not bailing and not host.free_move and (packet.is_empty() or packet[0]<0.5):_flick({KEY_SPACE:"Ollie",KEY_Q:"Kickflip",KEY_E:"Heelflip"}[event.keycode])
+	if a in ["skate_jump","skate_kick","skate_heel"]:
+		if event.pressed and not event.echo and not bailing and not host.free_move and (packet.is_empty() or packet[0]<0.5):_flick({"skate_jump":"Ollie","skate_kick":"Kickflip","skate_heel":"Heelflip"}[a])
 		return true
-	return event.keycode in [KEY_F,KEY_V,KEY_B,KEY_Z,KEY_X,KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT]
+	return not a.is_empty()
 func set_native_camera(on:bool)->void:
 	native_camera=on;manual_fingers.clear();manual_mouse=false
 	if not on and is_instance_valid(host.cam):

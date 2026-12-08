@@ -75,7 +75,7 @@ func setup(studio,frontend)->void:
 			var n:=SpinBox.new();n.min_value=0.1 if axis_values.size()>=6 else -360;n.max_value=30 if axis_values.size()>=6 else 360;n.step=0.05 if axis_values.size()<3 or axis_values.size()>=6 else 1;n.prefix=ax+" ";n.value=1 if axis_values.size()>=6 else 0;inspect.add_child(n);axis_values.append(n)
 	_btn(inspect,"Apply transform",_apply)
 	var zoom:=HBoxContainer.new();inspect.add_child(zoom);_btn(zoom,"Fly +",_zoom.bind(0.8));_btn(zoom,"Fly −",_zoom.bind(1.25))
-	_label(inspect,"FREECAM • WASD / Q E",14)
+	_label(inspect,"FREECAM • configurable PC movement",14)
 	for row in [["Forward","Back"],["Left","Right"],["Down","Up"]]:
 		var fly_row:=HBoxContainer.new();inspect.add_child(fly_row)
 		for action in row:
@@ -151,12 +151,12 @@ func _fly_tick(dt:float)->void:
 	if is_instance_valid(fly_pad):
 		x+=fly_pad.axis.x;z+=fly_pad.axis.y;y+=fly_pad.lift
 	if not typing:
-		x+=float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A))
-		z+=float(Input.is_physical_key_pressed(KEY_W))-float(Input.is_physical_key_pressed(KEY_S))
-		y+=float(Input.is_physical_key_pressed(KEY_E))-float(Input.is_physical_key_pressed(KEY_Q))
+		x+=float(PCBindings.down("right"))-float(PCBindings.down("left"))
+		z+=float(PCBindings.down("forward"))-float(PCBindings.down("back"))
+		y+=float(PCBindings.down("up"))-float(PCBindings.down("down"))
 	var travel:Vector3=(host.cam.global_basis.x*x-host.cam.global_basis.z*z+Vector3.UP*y).limit_length(1.0)
 	if travel.length_squared()>0.00001:
-		host.cam.global_position+=travel*fly_speed*dt*(2.5 if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0);_camera_target()
+		host.cam.global_position+=travel*fly_speed*dt*(2.5 if PCBindings.down("sprint") else 1.0);_camera_target()
 func _snapshot()->Dictionary:return maker._map_data().duplicate(true)
 func _history()->void:
 	undo_stack.append(_snapshot())

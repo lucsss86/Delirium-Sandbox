@@ -115,7 +115,7 @@ func _shot_control(id:int,move:Vector2,dt:float)->void:
 		var input:Vector2=move.limit_length(1.0)*(0.55 if host.sandbox.player_tools.crouched else 0.90)
 		if host.injuries!=null:input*=host.injuries.mobility(id)
 		# Same native stick/stepping path as physical Homer; no locomotion clip acquisition.
-		brain.locomotion.drive(id,input,host.yaw,host.sandbox.sprint or Input.is_physical_key_pressed(KEY_SHIFT),f,true)
+		brain.locomotion.drive(id,input,host.yaw,host.sandbox.sprint or PCBindings.down("sprint"),f,true)
 		if input.length()>0.10:reaction_drive_ticks+=1
 	else:rt.walk(id,0.0,0.0,host.yaw)
 	if host.sandbox.equipped!="Gun" or host.weapon_idx<0 or rt.is_severed(id,18) or rt.is_severed(id,19) or rt.is_severed(id,20):return
@@ -198,8 +198,8 @@ func _hold_physical_pose(id:int)->void:
 	if not pose_applied:rt.stable_hold(id,PackedFloat32Array())
 func _flight_tick(id:int,move:Vector2,dt:float)->void:
 	var camera_forward:Vector3=Vector3(-sin(host.yaw),0,-cos(host.yaw));var side:Vector3=Vector3(cos(host.yaw),0,-sin(host.yaw))
-	var rise:float=float(Input.is_physical_key_pressed(KEY_SPACE) or "Jump" in host.control_touches.values())-float(Input.is_physical_key_pressed(KEY_CTRL) or "Crouch" in host.control_touches.values())
-	var desired:Vector3=(camera_forward*move.y+side*move.x+Vector3.UP*rise).limit_length(1.0)*(12.0 if host.sandbox.sprint or Input.is_physical_key_pressed(KEY_SHIFT) else 5.0)
+	var rise:float=float(PCBindings.down("jump") or "Jump" in host.control_touches.values())-float(PCBindings.down("crouch") or "Crouch" in host.control_touches.values())
+	var desired:Vector3=(camera_forward*move.y+side*move.x+Vector3.UP*rise).limit_length(1.0)*(12.0 if host.sandbox.sprint or PCBindings.down("sprint") else 5.0)
 	flight_velocity=flight_velocity.move_toward(desired,dt*16.0)
 	var step:Vector3=flight_velocity*dt
 	for h in [0.12,0.85,1.58]:
@@ -894,7 +894,7 @@ func tick(move:Vector2,dt:float)->void:
 	var was_air:bool=core.mode=="Air";var fall_speed:float=maxf(0,-core.velocity.y)
 	core.sandbox_turn=true
 	core.combat_facing=melee_facing
-	var out:Dictionary=core.step(direction,grounded,normal,host.sandbox.sprint or Input.is_physical_key_pressed(KEY_SHIFT),jump_requested,reverse,armed,wrapf(host.yaw+PI,-PI,PI),wall.get("normal",Vector3.ZERO),feet,query,climb_requested,release_requested,dt)
+	var out:Dictionary=core.step(direction,grounded,normal,host.sandbox.sprint or PCBindings.down("sprint"),jump_requested,reverse,armed,wrapf(host.yaw+PI,-PI,PI),wall.get("normal",Vector3.ZERO),feet,query,climb_requested,release_requested,dt)
 	jump_requested=false;climb_requested=false;release_requested=false
 	var target_velocity:Vector3=out.velocity
 	var next:Vector3=out.root if out.attached else feet+target_velocity*dt

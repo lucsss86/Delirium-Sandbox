@@ -1239,7 +1239,7 @@ func player_aim_tick(dt:float,move_input:Vector2)->void:
 	emotions.observe_player_aim(at)
 	# Real native stick locomotion while armed, original Hero clips return when disarmed.
 	var movement:Vector2=move_input.limit_length(1.0)*0.95
-	if host.recovery.feet_supported(id):locomotion.drive(id,movement,host.yaw,sandbox.sprint or Input.is_physical_key_pressed(KEY_SHIFT),f,false)
+	if host.recovery.feet_supported(id):locomotion.drive(id,movement,host.yaw,sandbox.sprint or PCBindings.down("sprint"),f,false)
 	else:host.runtime.walk(id,0.0,0.0,host.yaw)
 	_point(id,at,false)
 	_apply_gun_pose(id,f,at,host.weapon_idx,float(player_aiming[id]))
@@ -1436,7 +1436,7 @@ func tick(dt:float,player_move:Vector2)->void:
 		ground_wait.erase(id)
 		if id==sandbox.hero:
 			var pace:float=0.45 if sandbox.player_tools.crouched else 1.0
-			move(id,player_move*pace,host.yaw,(sandbox.sprint or Input.is_physical_key_pressed(KEY_SHIFT)) and not sandbox.player_tools.crouched)
+			move(id,player_move*pace,host.yaw,(sandbox.sprint or PCBindings.down("sprint")) and not sandbox.player_tools.crouched)
 			_manual_tick(id,dt)
 			if sandbox.equipped=="Fists" and not manual_active.has(id):Fighters.ready_pose(self,id,sandbox.fighter_loadout,host.runtime.part_frames(id))
 			continue

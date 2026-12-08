@@ -23,6 +23,6 @@ func begin()->void:
 	key(KEY_F2);check(Input.mouse_mode==Input.MOUSE_MODE_CAPTURED,"F2 recaptures cursor")
 	_open_named("Spawn");_sync_sandbox_mouse();check(Input.mouse_mode==Input.MOUSE_MODE_VISIBLE,"menu releases cursor")
 	dock_visible=false;_update_layout();_sync_sandbox_mouse();check(Input.mouse_mode==Input.MOUSE_MODE_CAPTURED,"closing menu recaptures")
-	key(KEY_F6);_sync_sandbox_mouse();check(gesture_wheel.visible and Input.mouse_mode==Input.MOUSE_MODE_VISIBLE,"F6 wheel releases mouse")
+	key(KEY_TAB);_sync_sandbox_mouse();check(gesture_wheel.visible and Input.mouse_mode==Input.MOUSE_MODE_VISIBLE,"Tab wheel releases mouse")
 	gesture_wheel.close_wheel();_sync_sandbox_mouse()
 	print("RESULT ",failures," failures");get_tree().quit(1 if failures else 0)

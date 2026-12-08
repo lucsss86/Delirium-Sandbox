@@ -153,7 +153,7 @@ func _commit(pos: Vector2) -> void:
 func consume(event: InputEvent) -> bool:
 	if not visible: return false
 	if event is InputEventKey:
-		if event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_TAB]: close_wheel()
+		if event.pressed and not event.echo and (event.keycode==KEY_ESCAPE or PCBindings.resolve("Player Sandbox",event) in ["weapons","gestures","poses"]): close_wheel()
 		return true
 	if event is InputEventScreenTouch:
 		if event.pressed and touch_id < 0:

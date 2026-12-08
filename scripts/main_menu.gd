@@ -164,7 +164,7 @@ func _settings()->void:
 	categories.add_theme_constant_override("h_separation",6)
 	categories.add_theme_constant_override("v_separation",6)
 	content.add_child(categories)
-	for group in settings.GROUPS.keys()+["Music"]:
+	for group in settings.GROUPS.keys()+["PC Bindings","Music"]:
 		var name:String=str(group)
 		var button:=_button(categories,name,_show_settings_category.bind(name))
 		button.toggle_mode=true
@@ -187,12 +187,14 @@ func _settings()->void:
 	_button(content,"Reset preferences to defaults",func():settings.reset();launch_map=str(settings.values.map);launch_mode=int(settings.values.mode);settings.save();_apply_preferences();_switch_tab("Settings"))
 	if launched:_button(content,"Resume game",_resume)
 func _show_settings_category(group:String)->void:
-	if not is_instance_valid(settings_rows) or (group!="Music" and not settings.GROUPS.has(group)):return
+	if not is_instance_valid(settings_rows) or (group not in ["Music","PC Bindings"] and not settings.GROUPS.has(group)):return
 	for name in settings_category_buttons:
 		settings_category_buttons[name].set_pressed_no_signal(name==group)
 	for child in settings_rows.get_children():
 		settings_rows.remove_child(child)
 		child.queue_free()
+	if group=="PC Bindings":
+		var panel=preload("res://scripts/pc_binding_panel.gd").new();settings_rows.add_child(panel);panel.setup();settings_scroll.set_deferred("scroll_vertical",0);return
 	if group=="Music":
 		var music=preload("res://scripts/music_panel.gd").new()
 		settings_rows.add_child(music);music.setup()

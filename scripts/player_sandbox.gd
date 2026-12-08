@@ -563,7 +563,7 @@ func tick(dt:float,move:Vector2)->void:
 			studio.runtime.walk(id,0.0,0.0,studio.yaw);continue
 		if id==hero:
 			studio.recovery.aim_states.erase(id)
-			studio.recovery.gait="walk" if player_tools.crouched else ("sprint" if sprint else ("run" if Input.is_physical_key_pressed(KEY_SHIFT) else "walk"))
+			studio.recovery.gait="walk" if player_tools.crouched else ("sprint" if sprint else ("run" if PCBindings.down("sprint") else "walk"))
 			studio.runtime.walk(id,0.0,0.0,studio.yaw)
 			# Hero is explicitly original animation locomotion, independent of native walk toggle.
 			if not studio._awareness_busy(id):studio.recovery.locomotion(id,move*(0.45 if player_tools.crouched else 1.0),studio.yaw,dt,false,studio.get_world_3d())

@@ -386,9 +386,10 @@ func rotate_tick(dt:float)->void:
 	var pressed:Dictionary=host.mobile_hud.pressed_actions if host.mobile_hud!=null else {}
 	if pressed.has("Near"):host._phys_distance(-dt*1.8)
 	if pressed.has("Far"):host._phys_distance(dt*1.8)
-	var sign_value:float=-1.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0
-	if pressed.has("Rotate") or Input.is_physical_key_pressed(KEY_E):rotate(Vector3.UP,sign_value)
-	if pressed.has("Tilt") or Input.is_physical_key_pressed(KEY_I):rotate(host.cam.global_basis.x,sign_value)
+	if pressed.has("Rotate") or PCBindings.down("rotate"):rotate(Vector3.UP,1.0)
+	if pressed.has("Tilt") or PCBindings.down("tilt"):rotate(host.cam.global_basis.x,1.0)
+	if PCBindings.down("rotate_reverse"):rotate(Vector3.UP,-1.0)
+	if PCBindings.down("tilt_reverse"):rotate(host.cam.global_basis.x,-1.0)
 	if rotation_time<=0.0:return
 	rotation_time=maxf(0.0,rotation_time-dt)
 	if is_instance_valid(host.drag_prop):

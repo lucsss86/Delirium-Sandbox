@@ -1098,7 +1098,7 @@ func _player_upright_assist()->void:
 	var id:int=sandbox.hero if sandbox!=null and player_mode and session_mode==2 else -1
 	var eligible:bool=false
 	if agents.has(id) and not free_move and not taxi_drive and not _awareness_busy(id) and drag_id!=id and not recovery.shot_locked(id) and not recovery.frozen.has(id) and not runtime.is_dead(id) and not runtime.is_fallen(id) and runtime.is_balancing(id) and not sandbox.brain.actions.has(id) and not sandbox.brain.manual_active.has(id) and not sandbox.brain.player_aiming.has(id):
-		var motion:Vector2=stick+touch_stick+Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_W))-float(Input.is_physical_key_pressed(KEY_S)))
+		var motion:Vector2=stick+touch_stick+Vector2(float(PCBindings.down("right"))-float(PCBindings.down("left")),float(PCBindings.down("forward"))-float(PCBindings.down("back")))
 		var hazard:bool=false
 		if awareness_controller!=null and awareness_controller.states.has(id):hazard=bool(awareness_controller.states[id].get("brace_owned",false))
 		var f:PackedFloat32Array=runtime.part_frames(id)
@@ -1233,7 +1233,7 @@ func _physics_process(delta:float) -> void:
 		if not props.is_empty() or box_cache_count!=(0 if native_static_mesh else static_boxes.size()*13):_sync_boxes()
 		if fire_system!=null:fire_system.gameplay(1.0/60.0)
 		if selected >= 0:
-			var keyboard := Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_W))-float(Input.is_physical_key_pressed(KEY_S)))
+			var keyboard := Vector2(float(PCBindings.down("right"))-float(PCBindings.down("left")),float(PCBindings.down("forward"))-float(PCBindings.down("back")))
 			var move := Vector2.ZERO if _expanded_spawn_active() or (is_instance_valid(mobile_hud) and mobile_hud.editing) or (is_instance_valid(gesture_wheel) and gesture_wheel.visible) else (keyboard+stick+touch_stick).limit_length(1.0)
 			if session_mode==4 and skate!=null and skate.active:pass
 			elif free_move:
@@ -1246,9 +1246,9 @@ func _physics_process(delta:float) -> void:
 			elif player_mode and sandbox!=null:
 				sandbox.tick(1.0/60.0,move)
 			elif recovery != null and not recovery.rising(selected) and not recovery.shot_locked(selected) and (sandbox==null or not sandbox.brain.physical(selected)):
-				_set_native_move(selected,move,yaw,3.75 if Input.is_physical_key_pressed(KEY_SHIFT) else 2.35)
+				_set_native_move(selected,move,yaw,3.75 if PCBindings.down("sprint") else 2.35)
 				if _native_wants_control(selected):pass
-				else:_walk_actor(selected,move,yaw,1.0/60.0,drag_id==selected,Input.is_physical_key_pressed(KEY_SHIFT) or (sandbox!=null and sandbox.sprint))
+				else:_walk_actor(selected,move,yaw,1.0/60.0,drag_id==selected,PCBindings.down("sprint") or (sandbox!=null and sandbox.sprint))
 		if not player_mode and sandbox!=null:sandbox.brain.tick(1.0/60.0,Vector2.ZERO)
 		_click_walk_tick(1.0/60.0)
 		_gta_task_tick(1.0/60.0)
@@ -1341,9 +1341,9 @@ func _process(delta:float) -> void:
 	if refresh_stats:perf_clock=0.0
 	if skate!=null:skate.ui_tick()
 	if free_move and cam!=null and not _expanded_spawn_active():
-		var keys:=Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_W))-float(Input.is_physical_key_pressed(KEY_S)))
+		var keys:=Vector2(float(PCBindings.down("right"))-float(PCBindings.down("left")),float(PCBindings.down("forward"))-float(PCBindings.down("back")))
 		var motion:Vector2=(keys+stick+touch_stick).limit_length(1.0)
-		var vertical:=float(Input.is_physical_key_pressed(KEY_E))-float(Input.is_physical_key_pressed(KEY_Q))
+		var vertical:=float(PCBindings.down("up"))-float(PCBindings.down("down"))
 		if mobile_hud!=null:
 			vertical+=float(mobile_hud.pressed_actions.has("Up"))-float(mobile_hud.pressed_actions.has("Down"))
 		var vector:Vector3=(-cam.global_basis.z*motion.y+cam.global_basis.x*motion.x+Vector3.UP*vertical).limit_length(1.0)
@@ -1428,68 +1428,75 @@ func _unhandled_input(event:InputEvent) -> void:
 	if session_mode==4 and skate!=null and event is InputEventKey and skate.key(event):return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if player_mode and sandbox!=null and not free_move and not taxi_drive:
-			if session_mode==2 and sandbox.equipped=="Fists" and event.keycode in [KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT]:
-				if sandbox.fighter_attack():return
-				sandbox.brain.player_direction({"direction":{KEY_UP:"Up",KEY_DOWN:"Down",KEY_LEFT:"Left",KEY_RIGHT:"Right"}[event.keycode],"power":0.65});return
-			match event.keycode:
-				KEY_Q: _open_named("Spawn");return
-				KEY_F5:_cycle_sandbox_weapon();return
-				KEY_F: sandbox.freeze_target(true);return
-				KEY_G: sandbox.freeze_target(false);return
-				KEY_E: sandbox.rotate_target(Vector3.UP,PI/12);return
-				KEY_I: sandbox.rotate_target(cam.global_basis.x,PI/12);return
-				KEY_CTRL:
+			if session_mode==2 and sandbox.equipped=="Fists":
+				var punch:String=PCBindings.resolve("Physical fighter",event)
+				if not punch.is_empty():
+					if sandbox.fighter_attack():return
+					sandbox.brain.player_direction({"direction":punch.trim_prefix("punch_").capitalize(),"power":0.65});return
+			var action:String=PCBindings.resolve("Player Sandbox",event)
+			match action:
+				"spawn":_open_named("Spawn")
+				"cycle":_cycle_sandbox_weapon()
+				"freeze":sandbox.freeze_target(true)
+				"unfreeze":sandbox.freeze_target(false)
+				"rotate":sandbox.rotate_target(Vector3.UP,PI/12)
+				"tilt":sandbox.rotate_target(cam.global_basis.x,PI/12)
+				"rotate_reverse":sandbox.rotate_target(Vector3.UP,-PI/12)
+				"tilt_reverse":sandbox.rotate_target(cam.global_basis.x,-PI/12)
+				"crouch":
 					if not (session_mode==5 and offboard_sandbox.flying):sandbox.player_tools.crouched=not sandbox.player_tools.crouched
-					return
-				KEY_Z: sandbox.undo();return
-				KEY_B: sandbox.throw_held();return
-				KEY_U: sandbox.unfreeze_all();return
-				KEY_L:
+				"undo":sandbox.undo()
+				"throw":sandbox.throw_held()
+				"unfreeze_all":sandbox.unfreeze_all()
+				"reload":
 					if sandbox.equipped=="Toolgun":_open_named("Complex Mechanisms")
 					else:sandbox.reload_weapon()
-					return
-				KEY_T: sandbox.player_attack(false);return
-				KEY_M: sandbox.player_special("Box guard");return
-				KEY_P: sandbox.player_special("Suplex");return
-				KEY_Y: sandbox.player_attack(true);return
-				KEY_J:_hero_jump();return
-				KEY_F7:
-					if session_mode==5:mechanisms.advanced.ride();return
-				KEY_SPACE:
-					if session_mode==5:_hero_jump();return
-				KEY_O:
-					if session_mode==5:offboard_sandbox.request_climb();return
-				KEY_N:
-					if session_mode==5:offboard_sandbox.request_physical(false);return
-				KEY_R:
-					if session_mode==5:offboard_sandbox.request_active_physical();return
-				KEY_V:
-					if session_mode==5:offboard_sandbox.request_physical(true);return
-				KEY_F10:
-					if session_mode==5:offboard_sandbox.request_getup();return
-				KEY_X:
-					if session_mode==5:offboard_sandbox.request_release();return
-				KEY_H:
-					if session_mode==5 and Input.is_physical_key_pressed(KEY_SHIFT):offboard_sandbox.request_gesture("G_BODYTWEAK_NB_CYC_CANNONBALL");return
-		match event.keycode:
-			KEY_H: _toggle_clean_view()
-			KEY_C: _toggle_camera()
-			KEY_K: _toggle_taxi_drive()
-			KEY_V: _toggle_taxi_hold()
-			KEY_SPACE:
+				"attack":sandbox.player_attack(false)
+				"guard":sandbox.player_special("Box guard")
+				"suplex":sandbox.player_special("Suplex")
+				"aim_fire":sandbox.player_attack(true)
+				"jump":_hero_jump()
+				"ride":
+					if session_mode==5:mechanisms.advanced.ride()
+				"climb":
+					if session_mode==5:offboard_sandbox.request_climb()
+				"ragdoll":
+					if session_mode==5:offboard_sandbox.request_physical(false)
+				"active":
+					if session_mode==5:offboard_sandbox.request_active_physical()
+				"dive":
+					if session_mode==5:offboard_sandbox.request_physical(true)
+				"getup":
+					if session_mode==5:offboard_sandbox.request_getup()
+				"release":
+					if session_mode==5:offboard_sandbox.request_release()
+				"curl":
+					if session_mode==5:offboard_sandbox.request_gesture("G_BODYTWEAK_NB_CYC_CANNONBALL")
+				"camera":_toggle_camera()
+				"clean":_toggle_clean_view()
+			return
+		# Freecam/taxi use their own movement context, not player actions.
+		if player_mode and PCBindings.resolve("Player Sandbox",event)=="camera":_toggle_camera();return
+		if free_move and not PCBindings.resolve("Free camera / Editor",event).is_empty():return
+		match PCBindings.resolve("Studio / Animator",event):
+			"studio_clean": _toggle_clean_view()
+			"studio_camera": _toggle_camera()
+			"taxi": _toggle_taxi_drive()
+			"taxi_hold": _toggle_taxi_hold()
+			"play":
 				if session_mode==3:animator.toggle_play()
 				else:running = not running
-			KEY_PERIOD:
+			"step":
 				running = false
 				single_step = true
-			KEY_R: _reset_selected()
-			KEY_X: _task("stop")
-			KEY_N: _next_homer()
-			KEY_1: _throw_kind("Ball")
-			KEY_2: _throw_kind("Block")
-			KEY_3: _spawn_prop("Crate")
-			KEY_BRACKETLEFT: speed = maxf(0.0625,speed*0.5)
-			KEY_BRACKETRIGHT: speed = minf(4.0,speed*2.0)
+			"reset": _reset_selected()
+			"stop": _task("stop")
+			"next": _next_homer()
+			"ball": _throw_kind("Ball")
+			"block": _throw_kind("Block")
+			"crate": _spawn_prop("Crate")
+			"slow": speed = maxf(0.0625,speed*0.5)
+			"fast": speed = minf(4.0,speed*2.0)
 	if event is InputEventMouseButton and not OS.has_feature("mobile") and event.device!=-1:
 		if not event.pressed or (not _wants_mouse_capture() and not _inside_view(event.position)):return
 		var click_pos:Vector2=sandbox.player_tools.center_screen() if _wants_mouse_capture() else event.position
@@ -1695,6 +1702,7 @@ func _touch_action(name:String)->void:
 		"Spawn":_open_named("Spawn")
 func _input(event:InputEvent)->void:
 	if frontend_active or frontend_input_blocked:return
+	if event is InputEventKey and get_viewport().gui_get_focus_owner() is LineEdit and event.keycode!=KEY_ESCAPE:return
 	if is_instance_valid(mobile_hud) and mobile_hud.editing and mobile_hud.editor_input(event):
 		get_viewport().set_input_as_handled();return
 	if session_mode==5 and not OS.has_feature("mobile") and event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F2:
@@ -1702,18 +1710,20 @@ func _input(event:InputEvent)->void:
 		if sandbox!=null:sandbox.player_tools.fire_held=false
 		_sync_sandbox_mouse();_set_status("Free cursor • drag left to look" if sandbox_free_cursor else "Mouse look • F2 releases cursor")
 		get_viewport().set_input_as_handled();return
-	if player_mode and event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F6:
+	if player_mode and not _expanded_spawn_active() and event is InputEventKey and event.pressed and not event.echo and PCBindings.resolve("Player Sandbox",event)=="weapons" and not (get_viewport().gui_get_focus_owner() is LineEdit):
 		if gesture_wheel.visible:gesture_wheel.close_wheel()
 		else:_open_weapon_wheel()
 		get_viewport().set_input_as_handled();return
 	if _expanded_spawn_active():
-		if event is InputEventKey and event.pressed and not event.echo and (event.keycode==KEY_ESCAPE or (event.keycode==KEY_Q and not (get_viewport().gui_get_focus_owner() is LineEdit))):
+		if event is InputEventKey and event.pressed and not event.echo and (event.keycode==KEY_ESCAPE or (PCBindings.resolve("Player Sandbox",event)=="spawn" and not (get_viewport().gui_get_focus_owner() is LineEdit))):
 			catalog._return_to_world();get_viewport().set_input_as_handled();return
 		# Leave UI events to Godot's GUI; no weapon or camera actions behind the menu.
 		return
 	if mechanisms!=null and is_instance_valid(mechanisms.touch_bar) and mechanisms.touch_bar.visible and (event is InputEventScreenTouch or event is InputEventScreenDrag or event is InputEventMouseButton):
 		if mechanisms.touch_bar.get_global_rect().has_point(event.position):return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
+		if gesture_wheel!=null and gesture_wheel.visible:
+			gesture_wheel.close_wheel();get_viewport().set_input_as_handled();return
 		if session_mode==4 and skate!=null and is_instance_valid(skate.touch_hud) and skate.touch_hud.editing:
 			skate.touch_hud.cancel_editor();get_viewport().set_input_as_handled();return
 		_open_main_menu();get_viewport().set_input_as_handled();return
@@ -1723,16 +1733,16 @@ func _input(event:InputEvent)->void:
 	if gesture_wheel != null and gesture_wheel.visible and gesture_wheel.consume(event):
 		get_viewport().set_input_as_handled()
 		return
-	if session_mode==5 and event is InputEventKey and event.keycode==KEY_ALT:
-		offboard_sandbox.set_pose_held(event.pressed);get_viewport().set_input_as_handled();return
-	if session_mode==5 and event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_F8,KEY_F9]:
-		if event.keycode==KEY_F8:offboard_sandbox.toggle_flight()
-		else:_open_pose_wheel()
-		get_viewport().set_input_as_handled();return
-	if session_mode == 5 and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_TAB:
-		_open_gesture_wheel()
-		get_viewport().set_input_as_handled()
-		return
+	if session_mode==5 and event is InputEventKey:
+		var action:String=PCBindings.resolve("Player Sandbox",event)
+		if not event.pressed and offboard_sandbox.pose_held and PCBindings._base(PCBindings.event_code(event))==PCBindings._base(PCBindings.bindings["pose_hold"]):
+			offboard_sandbox.set_pose_held(false);get_viewport().set_input_as_handled();return
+		if event.pressed and not event.echo:
+			match action:
+				"pose_hold":offboard_sandbox.set_pose_held(true);get_viewport().set_input_as_handled();return
+				"flight":offboard_sandbox.toggle_flight();get_viewport().set_input_as_handled();return
+				"poses":_open_pose_wheel();get_viewport().set_input_as_handled();return
+				"gestures":_open_gesture_wheel();get_viewport().set_input_as_handled();return
 	if session_mode==4 and skate!=null:
 		if event is InputEventScreenTouch and not touch_seen:
 			touch_seen=true;_update_layout()
@@ -2406,9 +2416,9 @@ func _taxi_vehicle_tick(delta:float)->void:
 		taxi_drive=false;taxi_handbrake=false;_restore_taxi_player();_update_layout();return
 	if not running or free_move or drag_prop==taxi:
 		taxi.park();return
-	var keys:=Vector2(float(Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT))-float(Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)),float(Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP))-float(Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN)))
+	var keys:=Vector2(float(PCBindings.down("right"))-float(PCBindings.down("left")),float(PCBindings.down("forward"))-float(PCBindings.down("back")))
 	var move:Vector2=(keys+stick+touch_stick).limit_length(1.0)
-	taxi.drive(move,taxi_speed,delta,taxi_handbrake or Input.is_physical_key_pressed(KEY_SHIFT))
+	taxi.drive(move,taxi_speed,delta,taxi_handbrake or PCBindings.down("sprint"))
 
 func _taxi_box_index(car:RigidBody3D)->int:
 	var index:int=0 if native_static_mesh else static_boxes.size()
@@ -2896,7 +2906,7 @@ func _build_ui() -> void:
 	_button(interact,"Complex Mechanisms / toolgun",_open_named.bind("Complex Mechanisms"))
 	body_parts_tool=preload("res://scripts/body_parts_tool.gd").new(self)
 	body_parts_tool.build(interact)
-	_info(interact,"PC Player Sandbox: F2 switches mouse-look / free cursor + left drag. F6 weapon wheel; F10 get up.")
+	_info(interact,"PC: F2 toggles free cursor. Customize all gameplay keys in Main Menu > Settings > PC Bindings.")
 	_heading(interact,"TOUCH / LEFT CLICK")
 	var tg := GridContainer.new(); tg.columns=2; interact.add_child(tg)
 	for name in ["Grab","Push","Shoot","Melee","Blast","Look","Place","Camera"]: _button(tg,name,_set_tool.bind(name))
@@ -3140,7 +3150,7 @@ func _build_ui() -> void:
 		b.button_down.connect(func():stick+=direction)
 		b.button_up.connect(func():stick-=direction)
 	sandbox_toolbar=HBoxContainer.new();info.add_child(sandbox_toolbar)
-	for item in [["Weapons (F6)",_open_weapon_wheel],["Attack",func():_player_attack()],["Freeze",func():_freeze_target(true)],["Unfreeze",func():_freeze_target(false)],["Rotate",func():_rotate_target()],["Undo",func():_undo_spawn()],["Sprint",func():_sprint_toggle()],["Jump",func():_hero_jump()],["Ride",func():mechanisms.advanced.ride()]]:
+	for item in [["Weapons",_open_weapon_wheel],["Attack",func():_player_attack()],["Freeze",func():_freeze_target(true)],["Unfreeze",func():_freeze_target(false)],["Rotate",func():_rotate_target()],["Undo",func():_undo_spawn()],["Sprint",func():_sprint_toggle()],["Jump",func():_hero_jump()],["Ride",func():mechanisms.advanced.ride()]]:
 		_button(sandbox_toolbar,item[0],item[1])
 	sandbox_state=Label.new();sandbox_toolbar.add_child(sandbox_state);sandbox_toolbar.hide()
 	var stats := HBoxContainer.new(); info.add_child(stats)
@@ -3957,7 +3967,7 @@ func _build_sandbox_tab()->void:
 	_button(tab,"Taxi grab test",_taxi_grab_test)
 	_heading(tab,"MOBILE CONTROLS")
 	_button(tab,"Edit Sandbox touch layout",_open_sandbox_touch_editor)
-	_button(tab,"Weapon wheel (F6)",_open_weapon_wheel)
+	_button(tab,"Weapon wheel",_open_weapon_wheel)
 	_check(tab,"On-screen joystick and action buttons",true,func(on):
 		mobile_controls_enabled=on;_update_layout())
 	_slider(tab,"Touch button size",0.8,1.35,1.0,func(v):
@@ -3997,13 +4007,13 @@ func _build_sandbox_tab()->void:
 			for j in range(weapon_picker.item_count):
 				if weapon_picker.get_item_id(j)==weapon_idx:weapon_picker.select(j);break
 		if sandbox!=null:sandbox.brain.player_fire_pending=false;_sandbox_tool("Hero shoot"))
-	_button(tab,"Next firearm (F5)",_cycle_sandbox_weapon)
+	_button(tab,"Next firearm",_cycle_sandbox_weapon)
 	_button(tab,"Attack",_player_attack)
 	for action in ["Box guard","Suplex","Grapple hold","Arrest"]:_button(tab,action,_player_special.bind(action))
 	_button(tab,"Reload animation",func():
 		if sandbox!=null:sandbox.reload_weapon())
 	_button(tab,"Jump",_hero_jump)
-	_button(tab,"Ride / exit seat (F7)",func():mechanisms.advanced.ride())
+	_button(tab,"Ride / exit seat",func():mechanisms.advanced.ride())
 	_button(tab,"Native ragdoll (N)",func():
 		if session_mode==5:offboard_sandbox.request_physical(false))
 	_button(tab,"Active Euphoria ragdoll (R)",func():
@@ -4225,7 +4235,7 @@ func _click_walk_tick(dt:float)->void:
 	var id:int=click_walk_id
 	if not agents.has(id) or runtime.is_dead(id) or id!=selected or free_move or taxi_drive:
 		_cancel_click_walk();return
-	if touch_stick.length()>0.1 or stick.length()>0.1 or Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_D):
+	if touch_stick.length()>0.1 or stick.length()>0.1 or PCBindings.down("forward") or PCBindings.down("left") or PCBindings.down("back") or PCBindings.down("right"):
 		_cancel_click_walk();return
 	if _awareness_busy(id) or recovery.shot_locked(id) or recovery.rising(id) or recovery.frozen.has(id) or drag_id==id:return
 	var direction:Vector3=click_walk_point-runtime.center(id);direction.y=0.0
