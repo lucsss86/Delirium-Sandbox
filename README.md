@@ -92,7 +92,7 @@ Yes. A skate mode in a ragdoll sandbox.
 
 An experimental native Skate 3-inspired reconstruction path with skating, off-board movement, tricks, scoring, skate parks, Hall of Meat-style damage feedback and original-style HUD work. It is a separate mode with its own backend; availability depends on the platform and required compatible assets. The Linux showcase build does not include a working native skate backend, so there is no fake skating clip here.
 
-This is a fan experiment, not an official Skate 3 release or a replacement for the retail game.
+This is a fan experiment, not an official Skate 3 release or a replacement for the retail game. But! it uses the native rust skate 3 gameplay from delirium(with my skate 3 files) compiled for android and windows too.
 
 ### More little things
 
@@ -100,11 +100,13 @@ Compact and expanded spawnmenus, adjustable touch layouts, customizable PC contr
 
 ## Wait, what is Open Delirium++?
 
-[**Open Delirium++**](https://github.com/lucsss86/Open-Delirium-PlusPlus) is the native SDK project that powers this sandbox. It builds on PVCPC's Rust-based [Delirium 0.9.3](https://github.com/PVCPC/delirium-physics), including the standalone/no-game work.
+[**Open Delirium++**](https://github.com/lucsss86/Open-Delirium-PlusPlus) is the native SDK project that powers this sandbox. It builds on PVCPC's Rust-based [Delirium 0.9.3](https://github.com/PVCPC/delirium-physics), but instead with a standalone/no-game work.
 
-**No-game** means the native physics and behavior runtime can be used as a library by a host application, rather than requiring the original game/demo to run the simulation. It doesn't mean that every optional asset or reference-data requirement magically disappears.
+**No-game** means that.. 
+- you wont need a separate game(Such as GTA IV or Skate 3) to run it, which the original delirium needed. This eases up alot of the game size, because it already has the needed binaries approximated and included into the files!
+- (you dont need to download anything else..)
 
-Upstream already provides the important part: active ragdolls, physical muscles, constraints, collisions and native reactions. Our work adds integration, exposes more controls and extends that foundation for interactive experiments.
+Delirium already provided the important part: active ragdolls, physical muscles, constraints, collisions and native reactions.. basically all of euphoria. Our work adds integration, exposes more controls, adds some new stuff that makes it even more euphoria, and extends that foundation for interactive experiments.
 
 | Layer | Upstream Delirium | Open Delirium++ / Sandbox additions |
 | --- | --- | --- |
@@ -116,7 +118,6 @@ Upstream already provides the important part: active ragdolls, physical muscles,
 
 This isn't the original proprietary NaturalMotion Euphoria source code, nor a claim of perfect GTA IV or RDR2 parity. It's a project inspired by dynamic motion synthesis, with a real native solver at its core.
 
-Want to integrate the physics into your own project? Start with the [Open Delirium++ SDK](https://github.com/lucsss86/Open-Delirium-PlusPlus/tree/main/SDK). Want to play with it? You're in the right repo.
 
 ## Getting started
 
@@ -138,9 +139,9 @@ See [LICENSE](LICENSE) (GPL v3) and the [SDK's credits and data provenance](http
 
 ## How did I even get here?
 
-Hey! I'm 15, and I'm a huge fan of Euphoria dynamic motion synthesis.
+Hey! I'm 15, turning 16 next year, and I'm a huge fan of Euphoria dynamic motion synthesis.
 
-It all started when I tried making **NerveLab**, a recreation of Euphoria. I wanted to understand why these ragdolls felt like actual little people trying not to fall over, instead of just bodies waiting to hit the ground.
+It all started when I tried making **NerveLab**, a recreation of Euphoria using deep reinforcement learning(didnt go quite well,became pretty sloppy..). I wanted to understand why these ragdolls felt like actual little people trying not to fall over, instead of just bodies waiting to hit the ground.
 
 Then came **PhysHavoc**. After that I started messing around with Morpheme Connect 3.6.2 and the Euphoria runtime, learning more about how the behaviors work. I uploaded **Euphorix** to my YouTube channel, **r_4d**, and kept experimenting.
 
