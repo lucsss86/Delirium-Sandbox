@@ -41,6 +41,11 @@ jobs:
             ffmpeg -v error -y -framerate 30 -i "/tmp/fred-frames/$name/%04d.png" -vf 'fps=15,scale=480:-1' -c:v libwebp_anim -quality 70 -loop 0 "docs/showcase/fred-sdk/$name.webp"
           done
           grep 'SHOWCASE ' /tmp/fred.log > docs/showcase/fred-sdk/validation.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hud-free-fred-showcases
+          path: docs/showcase/fred-sdk/
+          if-no-files-found: error
       - name: Publish showcase assets in the sandbox repository
         run: |
           git config user.name 'github-actions[bot]'
@@ -48,5 +53,6 @@ jobs:
           git add docs/showcase/fred-sdk
           if git diff --cached --quiet; then exit 0; fi
           git commit -m 'docs: actual HUD-free Fred native SDK test loops'
+          git restore --worktree .
           git pull --rebase origin main
           git push origin HEAD:main
