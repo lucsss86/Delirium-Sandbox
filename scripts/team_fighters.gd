@@ -1,0 +1,564 @@
+extends RefCounted
+## Team arena characters. Decisions and joint targets only: the existing native
+## Euphoria actor owns balance, movement, hits, falling and recovery.
+const PROFILES={
+	"Fighter":{"reach":1.35,"duration":0.60,"damage":9.0,"power":0.72,"length":0.0,"run":false},
+	"Lancer":{"reach":2.55,"duration":0.95,"damage":20.0,"power":0.82,"length":1.55,"run":false},
+	"Swordsman":{"reach":1.85,"duration":0.72,"damage":17.0,"power":0.76,"length":0.78,"run":false},
+	"Sheriff":{"reach":9.0,"duration":1.0,"damage":0.0,"power":0.0,"length":0.0,"run":false},
+	"Berserk":{"reach":1.95,"duration":0.84,"damage":25.0,"power":1.0,"length":0.88,"run":true},
+	"Ninja":{"reach":1.55,"duration":0.46,"damage":11.0,"power":0.62,"length":0.45,"run":true},
+	"Knife":{"reach":1.45,"duration":0.42,"damage":12.0,"power":0.65,"length":0.31,"run":true},
+	"Axe":{"reach":1.95,"duration":0.88,"damage":30.0,"power":1.0,"length":0.85,"run":false},
+	"Katana":{"reach":2.05,"duration":0.54,"damage":22.0,"power":0.85,"length":0.94,"run":true},
+	"Bat":{"reach":1.9,"duration":0.68,"damage":20.0,"power":0.88,"length":0.79,"run":false}
+}
+static func enemies(host,a:int,b:int)->bool:
+	if a==b or not host.agents.has(a) or not host.agents.has(b):return false
+	var x:int=host.agents[a].get("team",0);var y:int=host.agents[b].get("team",0)
+	return (a==host.sandbox.hero or b==host.sandbox.hero) and host.sandbox.fighter_loadout!="Fighter" and (x==0 or y==0 or x!=y) or (x>0 and y>0 and x!=y)
+static func piece(parent:Node3D,size:Vector3,at:Vector3,color:Color)->void:
+	var node:=MeshInstance3D.new();var box:=BoxMesh.new();box.size=size;node.mesh=box
+	var mat:=StandardMaterial3D.new();mat.albedo_color=color;mat.roughness=0.72;node.material_override=mat
+	parent.add_child(node);node.position=at
+	# Shape specifications are shared by the weapon body, not just visuals.
+	var specs:Array=parent.get_meta("weapon_shapes",[]);specs.append([size,at]);parent.set_meta("weapon_shapes",specs)
+static func decorate(host,id:int,role:String)->void:
+	if role in ["Fighter","Sheriff"]:return
+	var a:Dictionary=host.agents[id];var root:=Node3D.new()
+	var half:=Vector3(0.09,0.06,1.04 if role=="Lancer" else 0.49 if role in ["Berserk","Axe","Bat","Katana"] else 0.44 if role=="Swordsman" else 0.25)
+	a["team_weapon"]=host.sandbox.create_held_body(a["root"],root,half,1.5 if role in ["Berserk","Axe"] else 0.45 if role=="Knife" else 0.8)
+	var steel:=Color(0.52,0.59,0.64);var handle:=Color(0.25,0.18,0.12)
+	match role:
+		"Lancer":
+			piece(root,Vector3(0.045,0.045,2.02),Vector3(0,0,-0.43),handle)
+			piece(root,Vector3(0.075,0.035,0.27),Vector3(0,0,-1.43),steel)
+		"Swordsman":
+			piece(root,Vector3(0.05,0.05,0.24),Vector3(0,0,0.04),handle)
+			piece(root,Vector3(0.25,0.05,0.045),Vector3(0,0,-0.09),steel)
+			piece(root,Vector3(0.085,0.022,0.70),Vector3(0,0,-0.43),steel)
+		"Knife":
+			piece(root,Vector3(0.04,0.04,0.16),Vector3(0,0,0.04),handle)
+			piece(root,Vector3(0.055,0.018,0.27),Vector3(0,0,-0.175),steel)
+		"Katana":
+			piece(root,Vector3(0.045,0.045,0.25),Vector3(0,0,0.03),handle)
+			piece(root,Vector3(0.13,0.035,0.06),Vector3(0,0,-0.1),steel)
+			piece(root,Vector3(0.045,0.018,0.80),Vector3(0.02,0,-0.52),steel)
+		"Bat":
+			piece(root,Vector3(0.045,0.045,0.28),Vector3(0,0,0.01),handle)
+			piece(root,Vector3(0.085,0.085,0.66),Vector3(0,0,-0.46),Color(0.66,0.45,0.25))
+		"Berserk","Axe":
+			piece(root,Vector3(0.065,0.065,0.90),Vector3(0,0,-0.29),handle)
+			piece(root,Vector3(0.32,0.10,0.27),Vector3(0,0,-0.745),steel)
+		"Ninja":
+			piece(root,Vector3(0.035,0.04,0.17),Vector3(0,0,0.025),handle)
+			piece(root,Vector3(0.055,0.018,0.40),Vector3(0,0,-0.25),steel)
+			var left:=Node3D.new();a["team_weapon_left"]=host.sandbox.create_held_body(a["root"],left,Vector3(0.05,0.04,0.25),0.4)
+			piece(left,Vector3(0.035,0.04,0.17),Vector3(0,0,0.025),handle)
+			piece(left,Vector3(0.055,0.018,0.40),Vector3(0,0,-0.25),steel)
+	for key in ["team_weapon","team_weapon_left"]:
+		var body:RigidBody3D=a.get(key)
+		if not is_instance_valid(body):continue
+		body.set_meta("fighter_role",role)
+		body.set_meta("fighter_slot",key)
+		var visual:Node3D=body.get_child(1)
+		# Replace the coarse centered box by collision shapes at the actual mesh offsets.
+		for child in body.get_children():
+			if child is CollisionShape3D:body.remove_child(child);child.queue_free()
+		body.set_meta("weapon_shapes",visual.get_meta("weapon_shapes",[]))
+		for spec in visual.get_meta("weapon_shapes",[]):
+			var shape:=BoxShape3D.new();shape.size=spec[0]
+			var col:=CollisionShape3D.new();col.shape=shape;body.add_child(col);col.position=spec[1]
+		var f:PackedFloat32Array=host.runtime.part_frames(id)
+		if f.size()==147:activate_grip(host,id,body,16 if key=="team_weapon_left" else 20,f)
+
+# The weapon is a Godot rigid body; native Homers retain their Rust physics.
+# A bounded compliant grip connects the two engines without moving either body by teleport.
+static func activate_grip(host,id:int,body:RigidBody3D,hand:int,f:PackedFloat32Array)->void:
+	body.top_level=true
+	body.global_transform=grip_target(host,id,body,hand,f)
+	body.collision_layer=8;body.collision_mask=9
+	body.freeze=false;body.sleeping=false;body.can_sleep=false;body.continuous_cd=true
+	body.linear_damp=0.1;body.angular_damp=0.3
+	body.set_meta("physical_grip",true);body.set_meta("grip_owner",id)
+	body.set_meta("grip_error",0.0)
+	body.linear_velocity=Vector3.ZERO;body.angular_velocity=Vector3.ZERO
+	# Native hands are not Godot physics bodies. A collisionless palm proxy gives
+	# the real dynamic weapon a pin constraint; angular drive preserves grip roll.
+	var anchor:=AnimatableBody3D.new();anchor.name="WeaponPalm";anchor.collision_layer=0;anchor.collision_mask=0;anchor.sync_to_physics=false
+	host.add_child(anchor);anchor.global_position=host.sandbox.brain._p(f,hand)
+	var pin:=PinJoint3D.new();host.add_child(pin);pin.global_position=anchor.global_position
+	pin.node_a=pin.get_path_to(anchor);pin.node_b=pin.get_path_to(body)
+	body.set_meta("palm_anchor",anchor);body.set_meta("palm_joint",pin)
+	body.tree_exiting.connect(func():
+		if is_instance_valid(pin):pin.queue_free()
+		if is_instance_valid(anchor):anchor.queue_free(),CONNECT_ONE_SHOT)
+
+static func clear_attachment(body:RigidBody3D)->void:
+	for key in ["palm_joint","palm_anchor"]:
+		var n:Variant=body.get_meta(key,null)
+		if is_instance_valid(n):
+			if n is Joint3D:n.node_a=NodePath();n.node_b=NodePath()
+			n.queue_free()
+		body.remove_meta(key)
+
+static func grip_target(host,id:int,body:RigidBody3D,hand:int,f:PackedFloat32Array)->Transform3D:
+	var brain=host.sandbox.brain
+	var at:Vector3=brain._p(f,hand)
+	if body.has_meta("weapon_index"):
+		var dir:Vector3=(at-brain._p(f,hand-1)).normalized()
+		# Aim the actual constrained firearm, not a redirected bullet ray.
+		var desired:Vector3=Vector3.ZERO
+		var aim_point:=Vector3.INF
+		var off=host.offboard_sandbox
+		if id==host.sandbox.hero and off!=null and off.owns(id):desired=off.aim_direction
+		elif id==host.sandbox.hero and off!=null and host.session_mode==5 and host.recovery.shot_locked(id) and off.reaction_aim.is_finite():
+			aim_point=off.reaction_aim;desired=(aim_point-at).normalized()
+		elif not brain.blocked(id) and not host.runtime.is_fallen(id):
+			var action:Dictionary=brain.actions.get(id,{})
+			var enemy:int=int(action.get("target",-1))
+			if action.get("kind","") in ["Gun aim","Threaten"] and host.sandbox._alive(enemy):
+				var tf:PackedFloat32Array=host.runtime.part_frames(enemy)
+				if tf.size()==147:aim_point=brain._p(tf,10);desired=(aim_point-at).normalized()
+			elif id==host.sandbox.hero and brain.player_aiming.has(id):
+				var aim:Vector3=brain.player_fire_at if brain.player_fire_at.is_finite() else brain._camera_target(Vector2.INF if host.sandbox.player_tools.first_person else host.pointer)
+				if aim.is_finite():aim_point=aim;desired=(aim-at).normalized()
+		var name:String=str(host.runtime.weapon_name(int(body.get_meta("weapon_index"))))
+		if desired.length_squared()>.01:
+			# Correct the weapon's orientation at the real wrist joint, including
+			# the offset between the grip and the barrel. The shot itself is never
+			# redirected. Native reactions still use the unassisted physical pose.
+			var angle:float=dir.angle_to(desired) if dir.length_squared()>.01 else 0.0
+			if angle<1.55:
+				dir=desired
+				if aim_point.is_finite():
+					for i in range(2):
+						var target:Transform3D=preload("res://scripts/floating_weapon.gd").grip_transform(name,at,dir)
+						dir=(aim_point-target*Vector3(0,0,-host.sandbox.weapon_muzzle_distance(int(body.get_meta("weapon_index"))))).normalized()
+		if dir.length_squared()<0.01:dir=Vector3.FORWARD
+		return preload("res://scripts/floating_weapon.gd").grip_transform(name,at,dir)
+	var d:Vector3=hand_direction(brain,f,hand)
+	if d.length_squared()<0.01:d=Vector3.FORWARD
+	# The hand's local transverse axis fixes blade roll; do not use enemy-facing world-up.
+	var q:Quaternion=host.recovery._q(f,hand)
+	var raw:Vector3=q*Vector3.RIGHT
+	var side:=Vector3(raw.x,raw.z,-raw.y)
+	side=(side-d*side.dot(d)).normalized()
+	if side.length_squared()<0.01:side=d.cross(Vector3.UP if absf(d.y)<0.95 else Vector3.RIGHT).normalized()
+	return Transform3D(Basis(side,(-d).cross(side).normalized(),-d),at)
+
+static func grip_step(host,id:int,body:RigidBody3D,hand:int,f:PackedFloat32Array,motion:PackedFloat32Array,dt:float)->bool:
+	if not is_instance_valid(body) or not body.has_meta("physical_grip"):return false
+	if host.runtime.is_severed(id,hand) or (host.injuries!=null and not host.injuries.usable(id,hand)):
+		host.sandbox.release_weapon(id,body,hand);return false
+	var target:=grip_target(host,id,body,hand,f)
+	var anchor:Variant=body.get_meta("palm_anchor",null)
+	if is_instance_valid(anchor):anchor.global_position=host.sandbox.brain._p(f,hand)
+	var error:Vector3=target.origin-body.global_position
+	var velocity:=Vector3.ZERO;var spin:=Vector3.ZERO
+	if motion.size()==126:
+		velocity=Vector3(motion[hand*6],motion[hand*6+2],-motion[hand*6+1]).limit_length(25.0)
+		spin=Vector3(motion[hand*6+3],motion[hand*6+5],-motion[hand*6+4])
+	var mass:float=body.mass
+	var force:Vector3=(error*720.0+(velocity-body.linear_velocity)*45.0+Vector3.UP*9.8)*mass
+	force=force.limit_length(mass*140.0)
+	body.apply_central_force(force)
+	var dq:Quaternion=(target.basis.get_rotation_quaternion()*body.global_basis.get_rotation_quaternion().inverse()).normalized()
+	if dq.w<0.0:dq=-dq
+	var rot:=Vector3.ZERO
+	if absf(dq.w)<0.99999:rot=dq.get_axis()*dq.get_angle()
+	# Thin weapons have very little axial inertia. Scalar torque amplifies axial
+	# spin by thousands; use the actual world-space inertia tensor instead.
+	var inverse:Basis=body.get_inverse_inertia_tensor()
+	if absf(inverse.determinant())>0.000001:
+		var gun:=body.has_meta("weapon_index")
+		var acceleration:Vector3=(rot*(620.0 if gun else 340.0)+((Vector3.ZERO if gun else spin.limit_length(12.0))-body.angular_velocity)*(45.0 if gun else 29.0)).limit_length(650.0 if gun else 400.0)
+		body.apply_torque((inverse.inverse()*acceleration).limit_length(mass*70.0))
+	# Feedback is bounded and only transmitted for meaningful grip strain. Ordinary
+	# gravity compensation is not injected as a repeated native impact event.
+	var reaction:Vector3=-(force-Vector3.UP*9.8*mass)*dt
+	if error.length()>0.065 and reaction.length()>0.08:
+		host.runtime.impulse(id,hand,host.sandbox.brain._p(f,hand),reaction.limit_length(0.18))
+	var age:float=float(body.get_meta("grip_error",0.0))
+	age=age+dt if error.length()>0.65 else maxf(0.0,age-dt*3.0)
+	body.set_meta("grip_error",age)
+	if age>0.30:
+		host.sandbox.release_weapon(id,body,hand);return false
+	return true
+
+static func weapon_body(host,id:int,hand:int)->RigidBody3D:
+	if not host.agents.has(id):return null
+	var body:RigidBody3D=host.agents[id].get("team_weapon_left" if hand==16 else "team_weapon")
+	return body if is_instance_valid(body) and body.has_meta("physical_grip") else null
+
+static func strike_segment(brain,id:int,f:PackedFloat32Array,hand:int,length:float)->PackedVector3Array:
+	var palm:Vector3=brain._p(f,hand)
+	var body:RigidBody3D=weapon_body(brain.host,id,hand) if length>0.0 else null
+	if is_instance_valid(body):
+		# Actual blade, not a synthetic extension of the palm. Polearm shaft starts at the grip.
+		var tip:float={"Lancer":1.565,"Swordsman":0.78,"Berserk":0.88,"Ninja":0.45}.get(str(body.get_meta("fighter_role")),length)
+		return PackedVector3Array([body.global_position,body.to_global(Vector3(0,0,-tip))])
+	return PackedVector3Array([palm,palm+hand_direction(brain,f,hand)*length])
+
+static func ready_pose(brain,id:int,role:String,f:PackedFloat32Array)->void:
+	if f.size()!=147 or role in ["Fighter","Sheriff"] or not brain.host.runtime.is_balancing(id) or brain.blocked(id):return
+	var body:RigidBody3D=weapon_body(brain.host,id,20)
+	if not is_instance_valid(body):return
+	var heading:float=brain.host.recovery._body_heading(f)
+	var dir:=Vector3(-sin(heading),0,-cos(heading));var side:=dir.cross(Vector3.UP)
+	var out:PackedFloat32Array=f.duplicate()
+	var goal:Vector3=brain._p(f,18)+dir*0.27+side*0.03-Vector3.UP*0.19
+	brain._arm_pose(out,f,18,goal,side-Vector3.UP)
+	var blade:Vector3=(dir+Vector3.UP*float({"Lancer":0.10,"Swordsman":0.70,"Berserk":0.35,"Ninja":0.25}.get(role,0.4))).normalized()
+	align_hand(brain,out,20,blade)
+	if role=="Lancer" and not brain.host.runtime.is_severed(id,16):
+		brain._arm_pose(out,f,14,body.to_global(Vector3(0,0,-0.30)),-side-Vector3.UP)
+	elif role=="Ninja" and is_instance_valid(weapon_body(brain.host,id,16)):
+		brain._arm_pose(out,f,14,brain._p(f,14)+dir*0.25-Vector3.UP*0.17,-side-Vector3.UP);align_hand(brain,out,16,blade)
+	brain.gesture_drive(id,out,0.78,0.0,0.0,role in ["Lancer","Ninja"],true)
+
+static func align_hand(brain,out:PackedFloat32Array,hand:int,blade:Vector3)->void:
+	var current:Vector3=hand_direction(brain,out,hand)
+	if current.length_squared()<0.01 or blade.length_squared()<0.01:return
+	var q:Quaternion=Quaternion(brain._native_vec(current),brain._native_vec(blade.normalized()))*brain.host.recovery._q(out,hand)
+	brain.host.recovery._write(out,hand,brain.host.recovery._p(out,hand),q.normalized())
+
+static func hand_direction(brain,f:PackedFloat32Array,hand:int)->Vector3:
+	# Align weapon with the actual local hand axis rather than the enemy direction.
+	var v:Vector3=brain.host.recovery._q(f,hand)*Vector3.BACK
+	return Vector3(v.x,v.z,-v.y).normalized()
+static func visual(_host,_id:int)->void:
+	# Physical grip drives the body during simulation, never during rendering.
+	pass
+
+static func tick_grips(host,dt:float)->void:
+	for id in host.agents:
+		var a:Dictionary=host.agents[id]
+		if not a.has("team_weapon") and not a.has("team_weapon_left") and not (is_instance_valid(a.get("held_weapon_visual")) and a.held_weapon_visual.has_meta("physical_grip")):continue
+		if not host.sandbox._alive(id):host.sandbox.drop_held_weapons(id);continue
+		var f:PackedFloat32Array=host.runtime.part_frames(id)
+		if f.size()!=147:continue
+		var motion:PackedFloat32Array=host.runtime.part_motion(id)
+		for key in ["team_weapon","team_weapon_left","held_weapon_visual"]:
+			var body:RigidBody3D=a.get(key)
+			if not is_instance_valid(body) or not body.has_meta("physical_grip"):continue
+			if not grip_step(host,id,body,16 if key=="team_weapon_left" else 20,f,motion,dt):
+				a.erase(key)
+				if key=="held_weapon_visual":
+					a["held_weapon_index"]=-1;host.sandbox.role_weapon.erase(id)
+					if id==host.sandbox.hero:
+						host.sandbox.fighter_loadout="Fighter";host._sandbox_tool("Hero melee")
+
+static func decide(brain,id:int,b:Dictionary,p:Vector3,role:String)->void:
+	var host=brain.host;var sandbox=brain.sandbox;var profile:Dictionary=PROFILES[role]
+	var enemy:int=-1;var best:float=INF
+	for other in host.agents:
+		if not sandbox._alive(other) or not enemies(host,id,other):continue
+		var d:float=p.distance_to(sandbox.sense_center(other))
+		if d<best:best=d;enemy=other
+	if enemy<0:
+		b["state"]="Idle";b["move"]=Vector2.ZERO;b["run"]=false;return
+	var at:Vector3=sandbox.sense_center(enemy);b["target"]=enemy;brain.focus[id]=enemy
+	if role not in ["Fighter","Sheriff"] and not is_instance_valid(weapon_body(host,id,20)) and not is_instance_valid(weapon_body(host,id,16)):role="Fighter";profile=PROFILES[role]
+	var visible:bool=sandbox._visible(p+Vector3.UP*0.25,at+Vector3.UP*0.25)
+	if best>float(profile.reach) or not visible:
+		b["state"]="Pursue";brain._go(id,b,p,at,bool(profile.run) or best>5.0);return
+	b["state"]="Fight";b["move"]=Vector2(0.20 if id%2==0 else -0.20,clampf((best-float(profile.reach)*0.76)*0.85,-0.4,0.35));b["run"]=false
+	b["heading"]=atan2(p.x-at.x,p.z-at.z)
+	var f:PackedFloat32Array=host.runtime.part_frames(id)
+	if f.size()!=147 or brain.time<float(b.get("next_attack",0.0)):return
+	brain._face_target(id,f,at)
+	if role=="Sheriff":
+		if brain._gun(id,enemy):b["next_attack"]=brain.time+1.4
+		return
+	var hand:int=16 if role in ["Ninja","Fighter"] and brain.rng.randf()<0.5 else 20
+	var move:String="thrust" if role in ["Lancer","Knife"] else "overhead" if role in ["Berserk","Axe"] else "slash"
+	if role=="Lancer" and int(b.get("fighter_attacks",0))>0 and brain.rng.randf()<0.22:move="spear sweep"
+	if role=="Fighter":move="hook" if brain.rng.randf()<0.45 else "jab"
+	elif role in ["Swordsman","Ninja"]:
+		var roll:float=brain.rng.randf()
+		if roll<0.30:move="thrust"
+		elif roll<0.52:move="reverse slash"
+		elif roll<0.68:move="low slash"
+	elif role=="Berserk" and brain.rng.randf()<0.30:move="low slash"
+	var incoming:Dictionary=brain.actions.get(enemy,{})
+	var counter:bool=brain.time<float(b.get("fighter_counter_until",0.0))
+	if counter:
+		move="thrust" if role=="Lancer" else "jab" if role=="Fighter" else "reverse slash"
+	elif incoming.get("kind","")=="Team swing" and incoming.get("move","")!="guard" and brain.rng.randf()<0.42:move="guard"
+	elif role in ["Fighter","Ninja","Berserk"] and best<1.45 and brain.rng.randf()<0.26:move="kick";hand=6 if brain.rng.randf()<0.5 else 3
+	if role not in ["Fighter","Sheriff"] and move!="kick" and not is_instance_valid(weapon_body(host,id,hand)):
+		hand=20 if is_instance_valid(weapon_body(host,id,20)) else 16
+	if start_attack(brain,id,enemy,role,hand,move):b.erase("fighter_counter_until")
+
+static func start_attack(brain,id:int,enemy:int,role:String,hand:int,move:String)->bool:
+	var host=brain.host;var b:Dictionary=brain.sandbox.brains.get(id,{})
+	if brain.blocked(id) or brain.actions.has(id) or host.runtime.is_fallen(id) or not host.runtime.is_balancing(id) or host.runtime.is_severed(id,hand) or not host.recovery.feet_supported(id):return false
+	var f:PackedFloat32Array=host.runtime.part_frames(id)
+	if f.size()!=147:return false
+	var profile:Dictionary=PROFILES[role]
+	if role not in ["Fighter","Sheriff"] and move!="kick" and not is_instance_valid(weapon_body(host,id,hand)):return false
+	var fatigue:float=brain.strike_pace(id)
+	brain.spend_strike(id,5.0 if move=="guard" else 9.0)
+	brain._stop_learned(id);host._release_native_authority(id);host.recovery.cancel(id);host.runtime.animated(id,0);host.runtime.walk(id,0.0,0.0,host.yaw)
+	var length:float=0.0 if move=="kick" or role=="Fighter" else float(profile.length)
+	var seg:=strike_segment(brain,id,f,hand,length);var palm:Vector3=seg[0];var tip:Vector3=seg[1]
+	var duration:float=(0.56 if move=="guard" else 0.72 if move=="kick" else float(profile.duration)*(1.12 if move in ["reverse slash","spear sweep"] else 0.92 if move=="low slash" else 1.0))/fatigue
+	var torso:Array[Quaternion]=[]
+	var rig:Array=host.agents[id].rig
+	for part in [7,8,9,10]:
+		var parent:int=int(rig[part].parent)
+		torso.append(host.recovery._q(f,parent).inverse()*host.recovery._q(f,part))
+	brain.actions[id]={"kind":"Team swing","target":enemy,"t":0.0,"duration":duration,"role":role,"hand":hand,"move":move,"length":length,"previous":tip,"previous_hand":palm,"hit":false,"torso_reference":torso}
+	b["next_attack"]=brain.time+duration+0.10
+	b["fighter_attacks"]=int(b.get("fighter_attacks",0))+1
+	return true
+
+# Closest points on segments, including zero-length fists. Sample the swept
+# blade at three time slices; all contacts are compliant solver impulses.
+static func segment_contact(a:Vector3,b:Vector3,c:Vector3,d:Vector3)->Dictionary:
+	var u:Vector3=b-a;var v:Vector3=d-c;var w:Vector3=a-c
+	var aa:float=u.dot(u);var bb:float=u.dot(v);var cc:float=v.dot(v);var dd:float=u.dot(w);var ee:float=v.dot(w)
+	var den:float=aa*cc-bb*bb
+	var candidates:Array[Vector2]=[Vector2(0.0,clampf(ee/cc,0.0,1.0) if cc>0.000001 else 0.0),Vector2(1.0,clampf((bb+ee)/cc,0.0,1.0) if cc>0.000001 else 0.0),Vector2(clampf(-dd/aa,0.0,1.0) if aa>0.000001 else 0.0,0.0),Vector2(clampf((bb-dd)/aa,0.0,1.0) if aa>0.000001 else 0.0,1.0)]
+	if den>0.000001:
+		var t:float=(bb*ee-cc*dd)/den;var q:float=(aa*ee-bb*dd)/den
+		if t>=0.0 and t<=1.0 and q>=0.0 and q<=1.0:candidates.append(Vector2(t,q))
+	var best:float=INF;var point:=Vector3.ZERO
+	for pair in candidates:
+		var x:Vector3=a+u*pair.x;var y:Vector3=c+v*pair.y
+		var gap:float=x.distance_squared_to(y)
+		if gap<best:best=gap;point=(x+y)*0.5
+	return {"distance":sqrt(best),"point":point}
+
+static func clash(brain,id:int,a:Dictionary,palm:Vector3,tip:Vector3,velocity:Vector3)->bool:
+	var host=brain.host
+	var enemy:int=int(a.target)
+	if not brain.actions.has(enemy) or not brain.sandbox._alive(enemy):return false
+	var other:Dictionary=brain.actions[enemy]
+	if other.get("kind","")!="Team swing" and other.get("kind","")!="Box guard":return false
+	if bool(other.get("hit",false)):return false
+	var f:PackedFloat32Array=host.runtime.part_frames(enemy)
+	if f.size()!=147:return false
+	var defending:bool=other.get("move","")=="guard" or other.get("kind","")=="Box guard"
+	var parts:Array=[15,16,19,20] if defending else [int(other.get("hand",20))]
+	for part in parts:
+		if host.runtime.is_severed(enemy,part):continue
+		var length:float=float(other.get("length",0.0)) if part==int(other.get("hand",20)) else 0.0
+		var seg:=strike_segment(brain,enemy,f,part,length);var c:Vector3=seg[0];var d:Vector3=seg[1]
+		for t in [0.0,0.5,1.0]:
+			var c0:Vector3=other.get("previous_hand",c) if part==int(other.get("hand",20)) else c
+			var d0:Vector3=other.get("previous",d) if part==int(other.get("hand",20)) else d
+			var hit:Dictionary=segment_contact(Vector3(a.previous_hand).lerp(palm,t),Vector3(a.previous).lerp(tip,t),c0.lerp(c,t),d0.lerp(d,t))
+			if float(hit.distance)>(0.15 if length<=0.0 or float(a.length)<=0.0 else 0.085):continue
+			if not brain.sandbox._visible(palm,hit.point):continue
+			var j:Vector3=velocity.normalized()*clampf(velocity.length()*3.1,3.0,23.0)
+			host.runtime.impulse(enemy,part,c,j);host.runtime.impulse(id,int(a.hand),palm,-j)
+			a["hit"]=true;other["hit"]=true
+			if defending and brain.sandbox.brains.has(enemy):
+				brain.sandbox.brains[enemy]["fighter_counter_until"]=brain.time+0.8
+			a["t"]=maxf(float(a.t),float(a.duration)*0.72)
+			other["t"]=maxf(float(other.t),float(other.duration)*0.72)
+			if host.impact_fx!=null:host.impact_fx.emit_blunt(hit.point,-velocity.normalized(),velocity.length())
+			return true
+	return false
+
+static func leg_pose(brain,out:PackedFloat32Array,f:PackedFloat32Array,foot:int,goal:Vector3)->void:
+	# Same two-link joint solver as the arm chain, with a knee-forward bend.
+	var upper:int=foot-2
+	brain._arm_pose(out,f,upper,goal,Vector3.UP+(goal-brain._p(f,upper)).normalized())
+
+# Rotate a chain in the native Z-up frame, preserving the local transforms of
+# descendants. No position is written into the actual physics bodies.
+static func rotate_chain(brain,id:int,pose:PackedFloat32Array,part:int,q:Quaternion)->void:
+	if absf(q.w)>0.999999:return
+	var rig:Array=brain.host.agents[id].rig
+	var r=brain.host.recovery
+	var pivot:Vector3=r._p(pose,part)
+	for j in range(part,21):
+		var parent:int=j
+		while parent>part:parent=int(rig[parent].parent)
+		if parent!=part:continue
+		r._write(pose,j,pivot+q*(r._p(pose,j)-pivot),(q*r._q(pose,j)).normalized())
+
+static func combat_pose(brain,id:int,out:PackedFloat32Array,f:PackedFloat32Array,hand:int,move:String,weight:float,supported:bool)->void:
+	var rt=brain.host.runtime
+	var weights:=PackedFloat32Array();weights.resize(21)
+	# Arms and clavicles are always available to the voluntary pose layer.
+	for i in range(13,21):weights[i]=weight*(1.0 if (hand==20 and i>=17) or (hand==16 and i<=16) or move=="kick" else 0.72)
+	for i in range(7,11):weights[i]=weight*0.90
+	weights[11]=weight*0.15;weights[12]=weight*0.15
+	var up:Vector3=(brain._p(f,12)-brain._p(f,0)).normalized()
+	var safe:bool=supported and up.y>0.80 and rt.is_balancing(id) and not rt.is_fallen(id)
+	if move=="kick":safe=safe and brain.host.recovery._supported_part(id,f,6 if hand==3 else 3)
+	var mode:int=(1 if move=="guard" else 2) if safe else 0
+	var share:float=0.60 if move=="kick" else 0.68
+	# Only the swinging leg may receive a voluntary kick target. Stance leg
+	# stays entirely native; a lost stance drops back to Adaptive mode.
+	if mode==2 and move=="kick":
+		for i in range(hand-2,hand+1):weights[i]=weight
+	if rt.stable_combat(id,out,weights,mode,share)<0:
+		rt.stable_pose(id,f,0.0,0.0,0.0)
+
+static func swing(brain,id:int,dt:float)->void:
+	var host=brain.host;var sandbox=brain.sandbox;var a:Dictionary=brain.actions[id];var target:int=a.target
+	if brain.blocked(id) or (id!=sandbox.hero and (not sandbox._alive(target) or not enemies(host,id,target))):brain.finish(id);return
+	var f:PackedFloat32Array=host.runtime.part_frames(id)
+	if f.size()!=147:brain.finish(id);return
+	a.t=float(a.t)+dt
+	var phase:float=float(a.t)/float(a.duration)
+	if phase>=1.0:brain.finish(id);return
+	var role:String=a.role;var profile:Dictionary=PROFILES[role];var hand:int=a.hand;var move:String=a.move
+	if host.runtime.is_severed(id,hand):brain.finish(id);return
+	var own:Vector3=sandbox.sense_center(id);var target_at:Vector3=sandbox.sense_center(target) if sandbox._alive(target) else own+Vector3(-sin(host.yaw),0,-cos(host.yaw))*2.0
+	var dir:Vector3=(target_at-own);dir.y=0.0;dir=dir.normalized()
+	if dir.length_squared()<0.01:
+		var heading:float=host.recovery._body_heading(f)
+		dir=Vector3(-sin(heading),0,-cos(heading))
+	var side:Vector3=dir.cross(Vector3.UP)*(1.0 if hand in [20,6] else -1.0)
+	var supported:bool=host.recovery.feet_supported(id,f)
+	# Keep native corrective stepping available instead of stopping the entire
+	# lower body throughout the attack. No forward impulse or root teleport.
+	if move!="kick" and supported and phase<0.26:
+		var stride:=Vector2.ZERO
+		if id==sandbox.hero:stride=brain.combat_player_move.limit_length(1.0)*0.45
+		elif sandbox._alive(target):stride.y=clampf((own.distance_to(target_at)-float(profile.reach)*0.80)*0.8,0.0,0.38)
+		host.runtime.walk(id,stride.x,stride.y,atan2(-dir.x,-dir.z))
+	elif phase>=0.26 and not bool(a.get("footwork_released",false)):
+		host.runtime.walk(id,0.0,0.0,atan2(-dir.x,-dir.z));a["footwork_released"]=true
+	var out:PackedFloat32Array=f.duplicate()
+	# Counter-rotate into a wind-up, then turn the torso through the strike.
+	# Keep the root and stance joints out of the animation mask.
+	var coil:float=smoothstep(0.0,0.27,phase);var drive:float=smoothstep(0.27,0.62,phase);var reset:float=smoothstep(0.70,1.0,phase)
+	var sign_value:float=1.0 if hand in [20,6] else -1.0
+	var yaw_twist:float=lerpf(-0.27,0.39,drive)*coil*(1.0-reset)*sign_value if move in ["slash","reverse slash","low slash","spear sweep","hook","jab"] else lerpf(-0.10,0.18,drive)*coil*(1.0-reset)*sign_value
+	if move=="reverse slash":yaw_twist*=-1.0
+	var lean:float=lerpf(-0.10,0.20,drive)*coil*(1.0-reset) if move in ["thrust","overhead","kick"] else 0.08*coil*(1.0-reset)
+	if move=="guard":yaw_twist=0.0;lean=0.035*coil
+	var r=host.recovery
+	var rig:Array=host.agents[id].rig
+	var twist_q:=Quaternion(Vector3.BACK,yaw_twist*0.25)
+	var lean_q:=Quaternion(brain._native_vec(dir.cross(Vector3.UP)),lean*0.25)
+	for part in [7,8,9,10]:
+		var parent:int=int(rig[part].parent)
+		var actual:Quaternion=r._q(out,part)
+		# An attack-local reference prevents adding the twist to the last tick's
+		# already-rotated pose forever. The native parent still moves freely.
+		var reference:Quaternion=r._q(out,parent)*a.torso_reference[part-7]
+		var desired:Quaternion=(lean_q*twist_q*actual.slerp(reference,0.55)).normalized()
+		rotate_chain(brain,id,out,part,(desired*actual.inverse()).normalized())
+	var shoulder:Vector3=brain._p(out,hand-2)
+	var wind:float=smoothstep(0.0,0.28,phase);var strike:float=smoothstep(0.28,0.60,phase);var relax:float=smoothstep(0.72,1.0,phase)
+	var goal:Vector3;var blade:Vector3
+	match move:
+		"thrust":
+			goal=shoulder+dir*lerpf(0.10,0.52,strike)-side*0.12-Vector3.UP*0.13
+			blade=dir+Vector3.UP*0.03
+		"spear sweep":
+			goal=shoulder+side*lerpf(0.32,-0.29,strike)+dir*(0.15+0.18*sin(strike*PI))-Vector3.UP*0.16
+			blade=(side.lerp(-side,strike)+dir*0.80+Vector3.UP*0.04).normalized()
+		"reverse slash":
+			goal=shoulder+side*lerpf(-0.36,0.46,strike)+dir*(0.28+0.22*sin(strike*PI))+Vector3.UP*0.06
+			blade=(-side.lerp(-side,strike)+dir*0.62).normalized()
+		"low slash":
+			goal=shoulder+side*lerpf(0.40,-0.28,strike)+dir*(0.27+0.21*sin(strike*PI))-Vector3.UP*0.29
+			blade=(side.lerp(-side,strike)+dir*0.70-Vector3.UP*0.15).normalized()
+		"overhead":
+			goal=shoulder+Vector3.UP*lerpf(0.52,-0.20,strike)+dir*lerpf(-0.12,0.47,strike)
+			blade=(Vector3.UP.lerp(dir-Vector3.UP*0.25,strike)).normalized()
+		"kick":
+			goal=shoulder+dir*lerpf(0.12,0.72,strike)+Vector3.UP*lerpf(-0.40,-0.08,strike)
+			blade=dir
+		"jab":
+			goal=shoulder+dir*lerpf(0.14,0.58,strike)+Vector3.UP*0.07-side*0.06
+			blade=dir
+		"guard":
+			goal=shoulder+dir*0.30+Vector3.UP*0.18-side*0.14
+			blade=(Vector3.UP+side*0.40).normalized()
+		_:
+			goal=shoulder+side*lerpf(0.45,-0.35,strike)+dir*(0.24+0.24*sin(strike*PI))-Vector3.UP*0.08
+			blade=(side.lerp(-side,strike)+dir*0.65).normalized()
+	if move in ["jab","hook"] and sandbox._alive(target):
+		# Compress the strike arc at point-blank range instead of reaching through the opponent.
+		var enemy_frame:PackedFloat32Array=host.runtime.part_frames(target)
+		if enemy_frame.size()==147:
+			var close:float=1.0-smoothstep(0.45,1.15,own.distance_to(target_at))
+			goal=goal.lerp(brain._p(enemy_frame,10),close*strike*0.80)
+	goal=brain._p(f,hand).lerp(goal,wind*(1.0-relax))
+	var base:PackedFloat32Array=out.duplicate()
+	if move=="kick":leg_pose(brain,out,base,hand,goal)
+	else:brain._arm_pose(out,base,hand-2,goal,side-Vector3.UP)
+	if move=="guard" or move=="kick" or role=="Fighter" or role=="Ninja" or role=="Berserk":
+		for upper in [14,18]:
+			if upper+2==hand or host.runtime.is_severed(id,upper+2):continue
+			brain._arm_pose(out,base,upper,brain._guard_target(base,dir,dir.cross(Vector3.UP),-1.0 if upper==14 else 1.0),-Vector3.UP)
+	if move!="kick":align_hand(brain,out,hand,blade)
+	if role=="Lancer" and move!="kick" and not host.runtime.is_severed(id,16):
+		var held:RigidBody3D=weapon_body(host,id,20)
+		if is_instance_valid(held):brain._arm_pose(out,base,14,held.to_global(Vector3(0,0,-0.30)),-side-Vector3.UP)
+		align_hand(brain,out,16,blade)
+	# Native upper-body motor targets and natural contact/reaction ownership.
+	combat_pose(brain,id,out,f,hand,move,wind*(1.0-relax),supported)
+	if float(a.length)>0.0 and not is_instance_valid(weapon_body(host,id,hand)):brain.finish(id);return
+	var seg:=strike_segment(brain,id,f,hand,float(a.length));var palm:Vector3=seg[0];var tip:Vector3=seg[1]
+	var previous:Vector3=a.previous;var old_palm:Vector3=a.previous_hand
+	var velocity:Vector3=(tip-previous)/maxf(dt,0.001)
+	var held_body:RigidBody3D=weapon_body(host,id,hand) if float(a.length)>0.0 else null
+	if is_instance_valid(held_body):velocity=held_body.linear_velocity+held_body.angular_velocity.cross(tip-held_body.global_position)
+	if move!="guard" and phase>0.25 and phase<0.90 and not bool(a.hit) and (velocity.length()>0.55 or float(a.length)<=0.0):
+		if clash(brain,id,a,palm,tip,velocity):
+			a.previous=tip;a.previous_hand=palm;return
+		# Test the actual moving blade at multiple points; nearest world obstacle
+		# clips each sweep before native actor ray tests. One impact per swing.
+		var victim:int=-1;var part:int=-1;var impact:=Vector3.ZERO;var best:float=INF
+		var candidates:Array[int]=[]
+		var reach:float=float(a.length)+1.8
+		# Shared perception snapshot and one candidate pass per swing tick, not per ray.
+		for other in host.agents:
+			if other==id or not host.agents.has(other):continue
+			if not sandbox._alive(other) and (id!=sandbox.hero or float(a.length)<=0.0 or role=="Bat"):continue
+			if sandbox._alive(other) and not enemies(host,id,other):continue
+			if sandbox.sense_center(other).distance_squared_to(palm)>reach*reach:continue
+			candidates.append(other)
+		var rays:Array[PackedVector3Array]=[]
+		for k in range(1 if float(a.length)<=0.0 else 8):
+			var frac:float=float(k)/7.0
+			rays.append(PackedVector3Array([old_palm.lerp(previous,frac),palm.lerp(tip,frac)]))
+		# Include the moving blade itself, not just the sampled point trajectories.
+		if is_instance_valid(held_body):rays.append(PackedVector3Array([palm,tip]))
+		var query:=PhysicsRayQueryParameters3D.new();query.collision_mask=1
+		var space:PhysicsDirectSpaceState3D=host.get_world_3d().direct_space_state
+		for ray in rays:
+			var from:Vector3=ray[0];var to:Vector3=ray[1]
+			var travel:Vector3=to-from
+			if travel.length_squared()<0.00001:continue
+			to+=travel.normalized()*(0.09 if float(a.length)<=0.0 else 0.015)
+			query.from=from;query.to=to
+			var wall:Dictionary=space.intersect_ray(query)
+			if not wall.is_empty():to=wall["position"]
+			for other in candidates:
+				var hit:PackedFloat32Array=host.runtime.ray_pick(other,from,to)
+				if hit.size()!=4:continue
+				var at:=Vector3(hit[1],hit[2],hit[3]);var dist:float=from.distance_to(at)
+				if dist<best:best=dist;victim=other;part=int(hit[0]);impact=at
+		if victim<0 and float(a.length)<=0.0 and sandbox._alive(target):
+			var overlap:PackedFloat32Array=brain._fist_overlap(target,palm,0.10)
+			if overlap.size()==4:
+				victim=target;part=int(overlap[0]);impact=Vector3(overlap[1],overlap[2],overlap[3])
+		if victim>=0:
+			if is_instance_valid(held_body):
+				velocity=held_body.linear_velocity+held_body.angular_velocity.cross(impact-held_body.global_position)
+				if velocity.length()<0.35:a.previous=tip;a.previous_hand=palm;return
+			if velocity.length()<0.40:velocity=dir*0.40
+			a.hit=true
+			var impulse:Vector3=velocity.normalized()*clampf(velocity.length()*4.5*float(profile.power),5.0,65.0)
+			if float(a.length)>0.0:
+				var along:float=(impact-palm).dot((tip-palm).normalized())
+				var sharp:bool=role!="Bat" and along>float({"Lancer":1.27,"Swordsman":0.10,"Berserk":0.58,"Axe":0.58,"Ninja":0.08,"Knife":0.05,"Katana":0.10}.get(role,0.12))
+				if sharp:brain.blade_contact(victim,part,impact,impulse,velocity.length(),float(profile.damage),id,move,(tip-palm).normalized())
+				else:brain._melee_contact(victim,part,impact,impulse,velocity.length(),float(profile.damage)*0.45,id,float(profile.power))
+			else:brain._melee_contact(victim,part,impact,impulse,velocity.length(),float(profile.damage)*(1.25 if move=="kick" else 1.0),id,float(profile.power))
+			host.runtime.impulse(id,hand,brain._p(f,hand),-impulse*0.32)
+			var body:RigidBody3D=weapon_body(host,id,hand) if float(a.length)>0.0 else null
+			if is_instance_valid(body):body.apply_impulse(-impulse.limit_length(8.0)*0.25,impact-body.global_position)
+	a.previous=tip;a.previous_hand=palm

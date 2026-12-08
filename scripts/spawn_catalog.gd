@@ -1,0 +1,360 @@
+extends RefCounted
+const UI=preload("res://scripts/editor_theme.gd")
+## Drag ownership lives here, ahead of camera/physgun input. Raycast only on physics ticks.
+const BODIES=["Average","Small","Large","Lanky","Fat","Stocky","Waddler","Guard","Brute","Brawler","Bruiser","Random","Custom"]
+const OBJECTS=["Ball","Block","Crate","Barrel","Wrecking ball","Heavy block","Ramp","Taxi","Police cruiser","Small ball","Large ball","Concrete slab","Wood plank","Steel beam","Pillar","Traffic barrel","Vehicle chassis","Robot chassis","Robot limb","Exoskeleton frame","Seat","Tire","Steering wheel prop","Turbine housing","Jet nozzle","Turret mount","Pressure plate","Servo housing","Battery pack","Solar panel"]
+const TEAMS=["Neutral","Blue","Red","Green","Yellow","Purple","Orange","Cyan","White"]
+const COLORS=[Color(0.45,0.68,0.85),Color(0.12,0.40,0.97),Color(0.93,0.16,0.20),Color(0.18,0.75,0.32),Color(0.98,0.81,0.13),Color(0.65,0.25,0.91),Color(0.98,0.43,0.12),Color(0.10,0.84,0.85),Color(0.9,0.9,0.9)]
+var host
+var panel:VBoxContainer
+var listing:VBoxContainer
+var items:Array=[]
+var category:="Homers"
+var team:=0
+var body:="Average"
+var custom:=PackedFloat32Array([1,1,1,1,1,1,77,0])
+var choice:Dictionary={}
+var finger:=-2
+var screen:=Vector2.ZERO
+var dropped:=false
+var preview:Node3D
+var point:=Vector3.ZERO
+var valid:=false
+var material:StandardMaterial3D
+var label:Label
+var expanded:=false
+var expand_button:Button
+var layout:HBoxContainer
+var main_column:VBoxContainer
+var item_scroll:ScrollContainer
+var compact_extras:VBoxContainer
+var category_bar:GridContainer
+var item_grid:GridContainer
+var tools_panel:VBoxContainer
+var tools_scroll:ScrollContainer
+var tools_list:VBoxContainer
+var tool_search:LineEdit
+var active_tool:Label
+var last_tool:=""
+var solid_theme:Theme
+var pending_clicks:Array[Dictionary]=[]
+const Mechanisms=preload("res://scripts/complex_mechanisms.gd")
+func _init(studio)->void:
+	host=studio
+	material=StandardMaterial3D.new()
+	material.albedo_color=Color(0.06,0.42,1.0,1.0)
+	material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+func build(v:VBoxContainer)->void:
+	panel=v;panel.theme=UI.theme()
+	solid_theme=UI.theme()
+	for cls in ["Button","OptionButton","CheckButton","CheckBox","LineEdit"]:
+		for state in ["normal","hover","pressed","hover_pressed","disabled","read_only","focus"]:
+			if solid_theme.has_stylebox(state,cls):solid_theme.set_stylebox(state,cls,UI.card(Color(0.78,0.90,1.0) if state in ["pressed","hover_pressed"] else Color(0.96,0.98,1.0),state in ["pressed","hover_pressed"],false,true))
+	var header:=HBoxContainer.new();v.add_child(header)
+	var title:=Label.new();title.text="SPAWN CATALOG";title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;header.add_child(title)
+	expand_button=host._button(header,"□",_toggle_expanded);expand_button.tooltip_text="Expand spawn menu";expand_button.custom_minimum_size=Vector2(44,44)
+	host._button(header,"×",_return_to_world).tooltip_text="Close spawn menu"
+	host.fred_skin.add_checkbox(header)
+	label=host._info(v,"Drag an item into the world and release. Blue = spawn preview.")
+	category_bar=GridContainer.new();category_bar.columns=2;v.add_child(category_bar)
+	for name in ["Homers","AI","NPCs","Fighters","Guns","Objects","Animals","Monsters","Teams"]:
+		var tab:Button=host._button(category_bar,name,_category.bind(name));tab.toggle_mode=true;tab.add_theme_color_override("font_pressed_color",UI.INK);tab.add_theme_color_override("font_hover_pressed_color",UI.INK)
+	layout=HBoxContainer.new();layout.size_flags_horizontal=Control.SIZE_EXPAND_FILL;layout.add_theme_constant_override("separation",12);v.add_child(layout)
+	main_column=VBoxContainer.new();main_column.size_flags_horizontal=Control.SIZE_EXPAND_FILL;layout.add_child(main_column)
+	listing=VBoxContainer.new();listing.size_flags_horizontal=Control.SIZE_EXPAND_FILL;main_column.add_child(listing)
+	_category("Homers")
+func _toggle_expanded()->void:
+	set_expanded(not expanded)
+func set_expanded(on:bool)->void:
+	if expanded==on:return
+	cancel();expanded=on
+	if on:
+		host._cancel_physical_controls();host._end_pointer();host._cancel_click_walk()
+		host.mouse_down=false;host.orbit_mouse=false;host.control_touches.clear();host.view_touches.clear();host.move_touch=-1;host.touch_stick=Vector2.ZERO;host.stick=Vector2.ZERO
+		if host.mobile_hud!=null:host.mobile_hud.reset_controls()
+	panel.theme=solid_theme if on else UI.theme()
+	if is_instance_valid(compact_extras):compact_extras.visible=not on
+	if on:
+		if not is_instance_valid(item_scroll):
+			item_scroll=ScrollContainer.new();item_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;item_scroll.size_flags_horizontal=Control.SIZE_EXPAND_FILL;main_column.add_child(item_scroll)
+		listing.reparent(item_scroll,false);item_scroll.show()
+	else:
+		listing.reparent(main_column,false);item_scroll.hide()
+	expand_button.text="▣" if on else "□"
+	expand_button.tooltip_text="Restore compact spawn menu" if on else "Expand spawn menu"
+	label.text="Click a thumbnail to spawn at the center of your aim. Tools are on the right." if on else "Drag an item into the world and release. Blue = spawn preview."
+	category_bar.columns=4 if on else 2
+	if on and not is_instance_valid(tools_panel):_build_tools()
+	if is_instance_valid(tools_panel):
+		tools_panel.visible=on
+		if on:_sync_tool()
+	_category(category)
+	host._update_layout()
+func _return_to_world()->void:
+	if is_instance_valid(tool_search):tool_search.release_focus()
+	cancel();host.dock_visible=false;host._update_layout()
+func update_layout()->void:
+	if not expanded or not is_instance_valid(tools_scroll):return
+	_sync_tool()
+	var available:float=host.ui_root.size.x
+	category_bar.columns=9 if available>=1050 else 3
+	if is_instance_valid(item_grid):item_grid.columns=3 if available>=1050 else 2
+	tools_panel.custom_minimum_size.x=clampf(available*0.23,170.0,290.0)
+	# The outer drawer remains unchanged in compact mode. In expanded mode
+	# each pane scrolls separately, with the header and tabs kept in place.
+	var pane_height:float=maxf(150.0,host.drawer.size.y-(145.0 if category_bar.columns==9 else 223.0))
+	item_scroll.custom_minimum_size.y=pane_height
+	tools_scroll.custom_minimum_size.y=maxf(72.0,pane_height-162.0)
+func _build_tools()->void:
+	tools_panel=VBoxContainer.new();tools_panel.custom_minimum_size.x=230;layout.add_child(tools_panel)
+	host._heading(tools_panel,"TOOLS")
+	active_tool=host._info(tools_panel,"Selected: "+host.mechanisms.chosen)
+	var actions:=HBoxContainer.new();tools_panel.add_child(actions)
+	host._button(actions,"Undo",host._undo_spawn);host._button(actions,"Settings",_tool_settings)
+	host._button(tools_panel,"Return to world",_return_to_world)
+	tool_search=LineEdit.new();tool_search.placeholder_text="Find a tool…";tool_search.add_theme_color_override("font_placeholder_color",Color(0.34,0.42,0.50));tools_panel.add_child(tool_search);tool_search.text_changed.connect(_refresh_tools)
+	tools_scroll=ScrollContainer.new();tools_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;tools_scroll.custom_minimum_size.y=320;tools_panel.add_child(tools_scroll)
+	tools_list=VBoxContainer.new();tools_list.size_flags_horizontal=Control.SIZE_EXPAND_FILL;tools_scroll.add_child(tools_list)
+	_refresh_tools("")
+func _sync_tool()->void:
+	if not is_instance_valid(active_tool):return
+	if last_tool!=host.mechanisms.chosen:
+		last_tool=host.mechanisms.chosen;active_tool.text="Selected: "+last_tool;_refresh_tools(tool_search.text)
+func _tool_settings()->void:
+	host._open_named("Complex Mechanisms")
+func _refresh_tools(query:String)->void:
+	last_tool=host.mechanisms.chosen
+	for child in tools_list.get_children():tools_list.remove_child(child);child.queue_free()
+	var groups:Dictionary={"Constraints":["Weld","Ball socket","Hinge","Slider","Spring","Rope","No collide"],"Construction":["Freeze","Unfreeze","Mass","Gravity","Duplicate prop","Remove prop"],"Mechanics":["Thruster","Wheel assembly","Wheel motor","Gear pair","Angle servo","Piston","Trajectory","Ride seat","Seat steering","Steering wheel","Turbine","Jet engine","Linear servo","Robot joint","Robot controller","Walking turret","Turret","Proximity trap","Exoskeleton","Suspension","Gyroscope","Battery"],"Sensors / wiring":[],"Body parts":["Body part editor"]}
+	for name in Mechanisms.TOOLS:
+		var found:=false
+		for group in groups.values():
+			if name in group:found=true;break
+		if not found:groups["Sensors / wiring"].append(name)
+	for group in groups:
+		var names:Array=[]
+		for name in groups[group]:
+			if query.is_empty() or str(name).to_lower().contains(query.to_lower()):names.append(name)
+		if names.is_empty():continue
+		host._heading(tools_list,group.to_upper())
+		for name in names:
+			var button:Button=host._button(tools_list,name,_choose_tool.bind(name));button.toggle_mode=true;button.set_pressed_no_signal(name==host.mechanisms.chosen)
+func _choose_tool(name:String)->void:
+	if name=="Body part editor":host._open_named("Interact");return
+	if name not in Mechanisms.TOOLS:return
+	host.mechanisms.select_tool(name)
+	if host.player_mode:host._sandbox_tool("Complex Mechanisms")
+	else:host._set_tool("Complex Mechanisms")
+	_sync_tool()
+func _category(name:String)->void:
+	cancel();category=name
+	for child in listing.get_children():listing.remove_child(child);child.queue_free()
+	items.clear();item_grid=null;host._heading(listing,name.to_upper())
+	if expanded and is_instance_valid(item_scroll):item_scroll.scroll_vertical=0
+	for tab in category_bar.get_children():tab.set_pressed_no_signal(tab.text==name)
+	match name:
+		"Homers":
+			for b in BODIES:_item(b,{"kind":"actor","role":"Homer","body":b})
+			for i in range(8):
+				var names: Array=["Legs","Arms","Torso","Width","Head","Neck","Weight kg","Height (0 = automatic)"]
+				var lower:float=30.0 if i==6 else (0.0 if i==7 else 0.6)
+				var upper:float=300.0 if i==6 else (3.0 if i==7 else 1.8)
+				host._slider(listing,names[i],lower,upper,custom[i],_custom.bind(i))
+		"AI":
+			var picker:=OptionButton.new();for_name(picker,BODIES)
+			picker.select(BODIES.find(body));listing.add_child(picker)
+			picker.item_selected.connect(func(i):body=BODIES[i];_category("AI"))
+			for role in ["Homer AI","Civilian","Cop","Bandit"]:_item(role+" / "+body,{"kind":"actor","role":role,"body":body})
+			host._check(listing,"Autonomous AI",true,func(on):
+				if host.sandbox!=null:host.sandbox.ai_enabled=on)
+			host._info(listing,"AI uses native physical walking; an optional compatible walk.net enables learned gait.")
+		"NPCs":
+			var picker:=OptionButton.new();for_name(picker,BODIES);picker.select(BODIES.find(body));listing.add_child(picker)
+			picker.item_selected.connect(func(i):body=BODIES[i];_category("NPCs"))
+			for role in ["Civilian","Bandit","Cop","SWAT","Criminal","Stealth Criminal","Terrorist","Bomber"]:_item(role+" / "+body,{"kind":"actor","role":"Smart "+role,"body":body})
+			host._info(listing,"Smart NPCs: personal traits, physical gestures, incident reports, adaptive movement. Terrorist / Bomber are fictional scenario roles; no explosive construction.")
+			host._check(listing,"Living NPC brain",true,func(on):host.sandbox.brain.living.enabled=on)
+			host._check(listing,"Experience learning",true,func(on):host.sandbox.brain.living.learning=on)
+			host._check(listing,"Ambient conflicts",true,func(on):host.sandbox.brain.living.auto_incidents=on)
+			host._button(listing,"Inspect / edit selected NPC",host._living_personality_editor)
+		"Fighters":
+			if team==0:team=1
+			var teams:=OptionButton.new()
+			for i in range(1,TEAMS.size()):teams.add_item(TEAMS[i],i)
+			teams.select(team-1);listing.add_child(teams)
+			teams.item_selected.connect(func(i):team=i+1;_category("Fighters"))
+			for role in ["Fighter","Lancer","Swordsman","Sheriff","Berserk","Ninja"]:_item(role,{"kind":"actor","role":role,"body":"Average"})
+			host._info(listing,"Choose different teams to start a physical battle. Autonomous AI must be enabled.")
+		"Guns":
+			if host.runtime!=null:
+				for i in range(host.runtime.weapon_count()):
+					var n:String=str(host.runtime.weapon_name(i))
+					if n.to_lower() not in ["unarmed","fist","fists"]:_item(n,{"kind":"gun","weapon":i,"name":n})
+		"Objects":
+			for obj in OBJECTS:_item(obj,{"kind":"prop","name":obj})
+			_item("Fire",{"kind":"fire","name":"Fire"})
+		"Animals":
+			if host.runtime!=null:
+				_item("Horse / Original 0.9.3 RDR2",{"kind":"animal","species":-1,"mode":2})
+				for i in range(host.runtime.animal_count()):
+					var species:String=host.runtime.animal_name(i)
+					_item(species+" / Authored",{"kind":"animal","species":i,"mode":0})
+					_item(species+" / RDR2 experimental",{"kind":"animal","species":i,"mode":1})
+					_item(species+" / Original RDR2 profile",{"kind":"animal","species":i,"mode":2})
+			host._button(listing,"Test physical push on last animal",host._sdk_animal_impulse)
+			host._button(listing,"Move last animal toward aim",host._sdk_animal_move_last.bind(true))
+			host._button(listing,"Stop last animal",host._sdk_animal_move_last.bind(false))
+			host._button(listing,"Apply original standing task",host._sdk_animal_restore_stand)
+			host._button(listing,"Clear animals",host._sdk_clear_animals)
+			host._info(listing,"Native quadruped fixtures, local only. Capsule visuals; experimental controllers, not complete species AI.")
+		"Monsters":
+			for kind in ["Mutant Spider","Mutated Homer","Distorted Homer"]:_item(kind,{"kind":"monster","name":kind})
+			host._info(listing,"Experimental creatures. Native humanoid mutants; procedural eight-legged spider.")
+		"Teams":
+			for i in range(TEAMS.size()):
+				var button:Button=host._button(listing,("✓ " if team==i else "")+TEAMS[i],_team.bind(i))
+				button.add_theme_color_override("font_color",COLORS[i])
+			host._button(listing,"Assign selected Homer",_assign)
+			host._info(listing,"New Homers inherit this team. Different teams can become rivals or friends; cops pursue bandits.")
+func for_name(picker:OptionButton,names:Array)->void:
+	for name in names:picker.add_item(name)
+func _custom(value:float,index:int)->void:custom[index]=value
+func _team(value:int)->void:team=value;_category("Teams")
+func _assign()->void:
+	if host.agents.has(host.selected):
+		host.agents[host.selected]["team"]=team
+		if host.sandbox!=null:host.sandbox.brain.relationships.clear()
+		host._apply_body_palette(host.selected)
+func _item(name:String,data:Dictionary)->void:
+	var parent:Control=listing
+	if expanded:
+		if not is_instance_valid(item_grid):
+			item_grid=GridContainer.new();item_grid.columns=3 if host.ui_root.size.x>=1050 else 2;item_grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL;listing.add_child(item_grid)
+		parent=item_grid
+	var b:=Button.new();b.text=name;b.custom_minimum_size.y=80 if expanded else 58
+	var art:String="homer" if data["kind"] in ["actor","monster"] else ("gun" if data["kind"]=="gun" else ("sphere" if "ball" in name.to_lower() else ("ramp" if name=="Ramp" else "box")))
+	if data["kind"]=="prop":
+		if name in ["Crate","Barrel","Taxi","Police cruiser"]:art={"Crate":"crate","Barrel":"barrel","Taxi":"taxi","Police cruiser":"taxi"}[name]
+		elif name in ["Traffic barrel","Pillar","Turbine housing","Jet nozzle","Servo housing"]:art="cylinder"
+		elif name in ["Wood plank","Concrete slab","Steel beam"]:art="platform"
+		elif name=="Turret mount":art="sandbox_turret"
+	b.icon=load("res://assets/ui/editor/"+art+".svg");b.expand_icon=true;b.focus_mode=Control.FOCUS_NONE
+	if expanded:
+		b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER;b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP;b.alignment=HORIZONTAL_ALIGNMENT_CENTER
+		b.add_theme_constant_override("icon_max_width",48);b.custom_minimum_size.x=104;b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;b.tooltip_text=name
+		b.pressed.connect(_queue_click.bind(data))
+	parent.add_child(b);items.append({"button":b,"data":data})
+func _queue_click(data:Dictionary)->void:
+	if not expanded or host.runtime==null or host.cam==null or host.render_view==null:return
+	if host.lan!=null and host.lan.is_client():host._set_status("Click spawning is host-only in this build");return
+	if pending_clicks.size()>=8:return
+	var center:=Vector2(host.render_view.size)*0.5
+	var item:=data.duplicate(true);item["team"]=team;item["custom"]=custom.duplicate()
+	pending_clicks.append({"item":item,"origin":host.cam.project_ray_origin(center),"direction":host.cam.project_ray_normal(center)})
+func _aim_spawn_point(item:Dictionary,origin:Vector3,direction:Vector3)->Vector3:
+	var space:PhysicsDirectSpaceState3D=host.get_world_3d().direct_space_state
+	var hit:=space.intersect_ray(PhysicsRayQueryParameters3D.create(origin,origin+direction*100.0))
+	if not hit.is_empty() and hit["normal"].y>0.35:return hit["position"]
+	var at:Vector3=origin+direction*5.0
+	if not hit.is_empty():
+		var clearance:float=0.75
+		if item["kind"]=="prop":
+			var size:Vector3=host._catalog_prop_size(str(item.get("name","")));clearance=maxf(size.x,size.z)*0.5+0.15
+		at=hit["position"]+hit["normal"]*clearance
+	var floor:=space.intersect_ray(PhysicsRayQueryParameters3D.create(at+Vector3.UP*0.2,at-Vector3.UP*100.0))
+	if not floor.is_empty() and floor["normal"].y>0.35:return floor["position"]
+	return at
+func _spawn_item(item:Dictionary,at:Vector3)->void:
+	match item["kind"]:
+		"actor":host.sandbox.spawn(item["role"],at,item["body"],item["team"],item["custom"])
+		"monster":host.monsters.spawn(item["name"],at)
+		"animal":host._sdk_spawn_animal(int(item["species"]),int(item["mode"]),at)
+		"gun":host._spawn_weapon(int(item["weapon"]),at)
+		"prop":host._spawn_prop(item["name"],at)
+		"fire":
+			if host.fire_system!=null:host.fire_system.add(at)
+func _pick(pos:Vector2)->Dictionary:
+	if panel==null or not panel.is_visible_in_tree():return {}
+	for item in items:
+		var b:Button=item["button"]
+		if is_instance_valid(b) and b.is_visible_in_tree() and b.get_global_rect().has_point(pos):
+			# Scroll clipping: a scrolled-away item must not capture touches on other UI.
+			var ancestor:Node=b.get_parent()
+			while ancestor!=null:
+				if ancestor is ScrollContainer and not ancestor.get_global_rect().has_point(pos):return {}
+				ancestor=ancestor.get_parent()
+			return item["data"].duplicate(true)
+	return {}
+func input(event:InputEvent)->bool:
+	if expanded or host.runtime==null or dropped:return false
+	if event is InputEventScreenTouch:
+		if event.pressed and finger==-2:
+			var item:=_pick(event.position)
+			if not item.is_empty():_start(item,event.position,event.index);return true
+		elif not event.pressed and finger==event.index:
+			screen=event.position
+			if event.canceled:cancel()
+			else:dropped=true
+			return true
+	elif event is InputEventScreenDrag and finger==event.index:
+		screen=event.position;return true
+	elif event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.device!=-1:
+		if event.pressed and finger==-2:
+			var item:=_pick(event.position)
+			if not item.is_empty():_start(item,event.position,-1);return true
+		elif not event.pressed and finger==-1:screen=event.position;dropped=true;return true
+	elif event is InputEventMouseMotion and finger==-1:screen=event.position;return true
+	return false
+func _start(item:Dictionary,pos:Vector2,id:int)->void:
+	choice=item;choice["team"]=team;choice["custom"]=custom.duplicate();screen=pos;finger=id;dropped=false;valid=false
+	host._end_pointer()
+	preview=Node3D.new();host.add_child(preview);preview.hide()
+	if item["kind"]=="actor":
+		var floor_y:=INF
+		var root_pos:Array=host.rig[0]["frame"]["pos"]
+		for p in host.rig:
+			var a:Array=p["frame"]["pos"];floor_y=minf(floor_y,float(a[2])-float(p["radius"])-float(p["half"]))
+		for p in host.rig:
+			var a:Array=p["frame"]["pos"];var r:Array=p["frame"]["rot"]
+			var mesh:Mesh
+			if p.get("boxed")!=null:
+				var b:=BoxMesh.new();var h:Array=p["boxed"];b.size=Vector3(h[0],h[1],h[2])*2;mesh=b
+			else:
+				var c:=CapsuleMesh.new();c.radius=float(p["radius"]);c.height=2*(float(p["half"])+c.radius);c.radial_segments=10;c.rings=5;mesh=c
+			var part:=_mesh(mesh,Vector3(float(a[0])-float(root_pos[0]),float(a[2])-floor_y,-(float(a[1])-float(root_pos[1]))))
+			part.quaternion=host.ZUP*Quaternion(r[0],r[1],r[2],r[3])
+	else:
+		var size:Vector3=host._catalog_prop_size(str(item.get("name",""))) if item["kind"]=="prop" else (Vector3(host.fire_system.radius*2.0,0.45,host.fire_system.radius*2.0) if item["kind"]=="fire" and host.fire_system!=null else Vector3(0.12,0.12,0.46))
+		var shape:Mesh
+		if str(item.get("name","")) in ["Ball","Small ball","Large ball","Wrecking ball"]:
+			var sphere:=SphereMesh.new();sphere.radius=size.x*0.5;sphere.height=size.y;shape=sphere
+		elif str(item.get("name","")) in ["Barrel","Traffic barrel","Fire","Tire","Steering wheel prop","Turbine housing","Jet nozzle"]:
+			var cylinder:=CylinderMesh.new();cylinder.top_radius=size.x*0.5;cylinder.bottom_radius=size.x*0.5;cylinder.height=size.y;shape=cylinder
+		else:
+			var b:=BoxMesh.new();b.size=size;shape=b
+		_mesh(shape,Vector3.UP*size.y*0.5)
+func _mesh(mesh:Mesh,pos:Vector3)->MeshInstance3D:
+	var node:=MeshInstance3D.new();node.mesh=mesh;node.position=pos;node.material_override=material;node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;preview.add_child(node);return node
+func tick()->void:
+	if not pending_clicks.is_empty():
+		var request:Dictionary=pending_clicks.pop_front()
+		_spawn_item(request["item"],_aim_spawn_point(request["item"],request["origin"],request["direction"]))
+	if finger==-2:return
+	valid=false
+	if host._inside_view(screen):
+		var vp:Vector2=host._view_point(screen)
+		var origin:Vector3=host.cam.project_ray_origin(vp)
+		var direction:Vector3=host.cam.project_ray_normal(vp)
+		var hit:Dictionary=host.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(origin,origin+direction*100.0))
+		if not hit.is_empty() and hit["normal"].y>0.35:
+			point=hit["position"];valid=true
+	if is_instance_valid(preview):
+		preview.visible=valid
+		if valid:preview.global_position=point
+	if dropped:
+		var item:Dictionary=choice.duplicate(true);var at:=point;var spawn:=valid;cancel()
+		if spawn:_spawn_item(item,at)
+func cancel()->void:
+	finger=-2;dropped=false;choice={};valid=false;pending_clicks.clear()
+	if is_instance_valid(preview):preview.queue_free()
+	preview=null
