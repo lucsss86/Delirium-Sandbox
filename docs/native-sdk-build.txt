@@ -1,4 +1,2 @@
-SDK source: b1e46f0dc207a4b54e0bebf6d19f6ee52950bc13
-Verified native CI run: 48285102717
-Linux, Android ARM64 and Windows runtimes installed.
-Runtime ABI unchanged; existing Godot bridge retained.
+Restored compatible runtime blobs from Sandbox df62916383 after b1e46f0 SDK installation broke seven required native bridge exports.
+Current Sandbox bridge and gameplay retained. New upper-body SDK improvements deferred until compatible native implementations and export checks are verified.
