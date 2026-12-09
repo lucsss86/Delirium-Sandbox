@@ -121,6 +121,7 @@ func landing_output()->Dictionary:
 	return {"clip":land_clip,"time":landing_time,"loop":false}
 var sandbox_turn:=false
 var combat_facing:=false
+var aim_pivot_active:bool=false
 func step(direction:Vector3,grounded:bool,normal:Vector3,sprint:bool,jump:bool,reverse:bool,armed:bool,view_yaw:float,wall:Vector3,feet:Vector3,query:Callable,climb:bool,release:bool,step_dt:float=DT)->Dictionary:
 	blend_override=-1.0
 	clock+=step_dt;cooldown=maxf(0,cooldown-step_dt)
@@ -223,9 +224,19 @@ func step(direction:Vector3,grounded:bool,normal:Vector3,sprint:bool,jump:bool,r
 		if armed or combat_facing:
 			var requested:float=atan2(face.x,face.z)
 			var limited:float=view_yaw+clampf(wrapf(requested-view_yaw,-PI,PI),-PI/4,PI/4)
-			yaw=lerp_angle(yaw,limited if mag>0.01 else (yaw if combat_facing else view_yaw),1.0-pow(0.68 if sandbox_turn else 0.85,step_dt/DT))
+			if armed and sandbox_turn:
+				var aim_error:float=wrapf(view_yaw-yaw,-PI,PI)
+				if absf(aim_error)>deg_to_rad(40.0):aim_pivot_active=true
+				elif absf(aim_error)<deg_to_rad(14.0):aim_pivot_active=false
+				if aim_pivot_active:
+					var body_delta:float=aim_error-signf(aim_error)*deg_to_rad(12.0)
+					yaw=wrapf(yaw+clampf(body_delta,-step_dt*3.5,step_dt*3.5),-PI,PI)
+			else:
+				aim_pivot_active=false
+				yaw=lerp_angle(yaw,limited if mag>0.01 else (yaw if combat_facing else view_yaw),1.0-pow(0.68 if sandbox_turn else 0.85,step_dt/DT))
 			target=d*desired*curve("slope_scalar",slope) if mag>0.01 else Vector3.ZERO
 		else:
+			aim_pivot_active=false
 			var delta:float=deg_to_rad(curve("turn_delta",speed))*step_dt/DT
 			turn+=clampf(deg_to_rad(curve("turn",speed))*steering-turn,-delta,delta)
 			if mag>0.01 and wall.length_squared()<0.1 and slide.length()<0.7:

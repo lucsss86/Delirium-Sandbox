@@ -266,7 +266,7 @@ func move(id:int,stick:Vector2,heading:float,run:bool)->void:
 	# Camera-facing player locomotion uses the native physical balancer with separate travel/facing.
 	# The forward-only learned owner remains available to AI, but cannot enforce this separation.
 	var directional_player:bool=id==sandbox.hero and sandbox.player_tools.active()
-	if use_learned and not living.has(id) and not directional_player and not walk_net.is_empty() and str(host.agents[id].get("body","Average"))=="Average":
+	if use_learned and not living.has(id) and not directional_player and not Fighters.PROFILES.has(str(sandbox.roles.get(id,""))) and not walk_net.is_empty() and str(host.agents[id].get("body","Average"))=="Average":
 		var cycle:float=0.58 if run else 1.0
 		if not learned.has(id) and host.runtime.velocity(id).length()<0.45:
 			var ok:int=host.runtime.learned_walk(id,walk_net,cycle)
@@ -603,6 +603,7 @@ func _physical_hit(id:int,a:Dictionary,f:PackedFloat32Array)->void:
 				var candidate:PackedFloat32Array=host.runtime.ray_pick(other,a["previous"],hand_at)
 				if candidate.size()==4:target=other;a["target"]=other;break
 	if target<0 or not sandbox._alive(target):return
+	if Fighters.PROFILES.has(str(sandbox.roles.get(id,""))) and Fighters.same_team(host,id,target):return
 	var hand:int=a["hand"];var now:=_p(f,hand);var prev:Vector3=a["previous"]
 	var motion:PackedFloat32Array=host.runtime.part_motion(id)
 	var v:Vector3=Vector3.ZERO
@@ -1388,6 +1389,9 @@ func tick(dt:float,player_move:Vector2)->void:
 			if actions.has(id) and actions[id].has("hand"):
 				var current:PackedFloat32Array=host.runtime.part_frames(id)
 				if current.size()==147:actions[id]["previous"]=_p(current,int(actions[id].hand))
+		if sandbox.brains.get(id,{}).has("fighter_reach_attack") and (blocked(id) or not sandbox.ai_enabled or actions.has(id) or id==sandbox.hero):
+			sandbox.brains[id].erase("fighter_reach_attack")
+			host.runtime.stable_animator(id,PackedFloat32Array(),PackedFloat32Array())
 		if id!=sandbox.hero and blocked(id):_reaction_fire_tick(id,dt)
 		if not physical(id) and not actions.has(id) and not restrained.has(id) and not queued_combat.has(id):continue
 		if restrained.has(id):
@@ -1466,6 +1470,15 @@ func tick(dt:float,player_move:Vector2)->void:
 			living.motion.clear_physical(id,false)
 			living.motion.release(id,false);continue
 		var b:Dictionary=sandbox.brains[id]
+		var fighter_role:String=str(sandbox.roles[id])
+		if Fighters.uses_reach_combat(host,id,fighter_role):
+			var foe:int=int(b.get("target",-1))
+			if sandbox._alive(foe) and Fighters.enemies(host,id,foe) and host.runtime.is_balancing(id) and host.recovery.feet_supported(id) and host.runtime.center(id).distance_to(sandbox.sense_center(foe))<=1.45 and sandbox._visible(host.runtime.center(id),sandbox.sense_center(foe)):
+				_stop_learned(id)
+				host.monsters.reaction_fight(self,id,dt,foe,false)
+				continue
+		if b.has("fighter_reach_attack"):
+			b.erase("fighter_reach_attack");host.runtime.stable_animator(id,PackedFloat32Array(),PackedFloat32Array())
 		if energy(id)<12.0:b["run_exhausted"]=true
 		elif energy(id)>30.0:b["run_exhausted"]=false
 		var panic:bool=time<float(b.get("monster_panic_until",0.0))
@@ -1701,8 +1714,9 @@ func _damage(id:int,amount:float,source:int,point:Vector3,interrupt_combo:bool=t
 	var hp:float=maxf(0.0,float(host.agents[id]["health"])-maxf(0.0,amount))
 	host.agents[id]["health"]=hp;host.hit_marks[id]={"point":point,"time":host.face_clock}
 	if sandbox.brains.has(id):
-		var b:Dictionary=sandbox.brains[id];b["anger"]=minf(1.0,float(b.get("anger",0.0))+0.35);b["fear"]=minf(1.0,float(b.get("fear",0.0))+0.25);b["target"]=source;b["last_attacker"]=source
-	if source>=0:focus[id]=source
+		var b:Dictionary=sandbox.brains[id];b["anger"]=minf(1.0,float(b.get("anger",0.0))+0.35);b["fear"]=minf(1.0,float(b.get("fear",0.0))+0.25)
+		if source>=0 and amount>0.0 and (not Fighters.PROFILES.has(str(sandbox.roles.get(id,""))) or not Fighters.same_team(host,id,source)):
+			b["target"]=source;b["last_attacker"]=source;focus[id]=source
 	if sandbox.brains.has(id):sandbox.brains[id]["living_last_severe"]=not blunt_only or hp<=0.0
 	next_decision[id]=time
 	if interrupt_combo:queued_combat.erase(id)

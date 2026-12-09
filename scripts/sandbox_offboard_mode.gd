@@ -54,6 +54,12 @@ var reaction_shots:int=0
 var physical_requested:=-1
 var last_native_dive_result:int=-1
 var turn_ik_weight:=0.0
+var pivot_clock:float=-1.0
+var pivot_foot:int=3
+var pivot_start:=Vector3.ZERO
+var pivot_anchor:=Vector3.ZERO
+var pivot_start_q:=Quaternion.IDENTITY
+var pivot_anchor_q:=Quaternion.IDENTITY
 var seat_anchor:=Vector3.ZERO
 var special_pose:bool=false
 var special_pose_frames:PackedFloat32Array
@@ -422,7 +428,37 @@ func leg_ik(f:PackedFloat32Array,upper:int,target_sole:Vector3,normal:Vector3,we
 	var goal:Quaternion=(Quaternion.IDENTITY.slerp(slope,weight*0.5)*foot_q).normalized()
 	f=subtree(f,foot,(goal*host.recovery._q(f,foot).inverse()).normalized(),r)
 	return f
-func lower_body_ik(f:PackedFloat32Array,eligible:bool,_normal:Vector3,root_step:Vector3,dt:float)->PackedFloat32Array:
+func pivot_feet(f:PackedFloat32Array,eligible:bool,yaw_step:float,dt:float)->PackedFloat32Array:
+	if not eligible or previous_pose.size()!=147:
+		pivot_clock=-1.0;return f
+	var r:Array=host.agents[actor].rig
+	if pivot_clock<0.0:
+		if absf(yaw_step)<0.004:return f
+		pivot_foot=9-pivot_foot
+		var support:int=9-pivot_foot
+		pivot_start=sole(previous_pose,pivot_foot,r);pivot_anchor=sole(previous_pose,support,r)
+		pivot_start_q=host.recovery._q(previous_pose,pivot_foot);pivot_anchor_q=host.recovery._q(previous_pose,support)
+		pivot_clock=0.0
+	var support:int=9-pivot_foot
+	var support_hit:Dictionary=query(pivot_anchor+Vector3.UP*0.16,pivot_anchor-Vector3.UP*0.16,0.0)
+	var landing:Vector3=sole(f,pivot_foot,r)
+	var landing_hit:Dictionary=query(landing+Vector3.UP*0.18,landing-Vector3.UP*0.20,0.0)
+	if support_hit.is_empty() or landing_hit.is_empty() or support_hit.normal.y<0.75 or landing_hit.normal.y<0.75 or core.horizontal(sole(f,support,r)-pivot_anchor).length()>0.28:
+		pivot_clock=-1.0;return f
+	pivot_clock+=dt
+	var u:float=clampf(pivot_clock/0.19,0.0,1.0)
+	var blend_u:float=smoothstep(0.0,1.0,u)
+	landing.y=float(landing_hit.position.y)+0.012
+	var target:Vector3=pivot_start.lerp(landing,blend_u)+Vector3.UP*sin(u*PI)*0.065
+	var support_goal:Vector3=Vector3(pivot_anchor.x,float(support_hit.position.y)+0.012,pivot_anchor.z)
+	var swing_q:Quaternion=pivot_start_q.slerp(host.recovery._q(f,pivot_foot),blend_u)
+	f=leg_ik(f,support-2,support_goal,support_hit.normal,1.0,r)
+	f=subtree(f,support,(pivot_anchor_q*host.recovery._q(f,support).inverse()).normalized(),r)
+	f=leg_ik(f,pivot_foot-2,target,landing_hit.normal,1.0,r)
+	f=subtree(f,pivot_foot,(swing_q*host.recovery._q(f,pivot_foot).inverse()).normalized(),r)
+	if u>=1.0:pivot_clock=-1.0
+	return f
+func lower_body_ik(f:PackedFloat32Array,eligible:bool,_normal:Vector3,root_step:Vector3,dt:float,yaw_step:float=0.0)->PackedFloat32Array:
 	turn_ik_weight=move_toward(turn_ik_weight,1.0 if eligible else 0.0,dt*8.0)
 	if not eligible or turn_ik_weight<=0.001 or core.slide.length()>1.1:return f
 	var r:Array=host.agents[actor]["rig"]
@@ -440,6 +476,11 @@ func lower_body_ik(f:PackedFloat32Array,eligible:bool,_normal:Vector3,root_step:
 			if not query(at,at+swing,0.035).is_empty():continue
 			f=leg_ik(f,upper,at+swing,Vector3.UP,turn_ik_weight*0.45,r);continue
 		var goal:=Vector3(at.x,float(hit.position.y)+0.012,at.z)
+		if previous_pose.size()==147 and travel.length()>0.001 and absf(yaw_step)>0.004 and gap<0.065:
+			var prior:Vector3=sole(previous_pose,part,r)
+			if absf(prior.y-goal.y)<0.085:
+				var correction:Vector3=core.horizontal(prior-at).limit_length(0.12)
+				goal+=correction*smoothstep(0.004,0.065,absf(yaw_step))*0.85
 		if part==stance_part and is_instance_valid(stance_surface):
 			var locked:Vector3=stance_surface.to_global(stance_local)
 			goal.x+=clampf(locked.x-at.x,-0.10,0.10)*0.65;goal.z+=clampf(locked.z-at.z,-0.10,0.10)*0.65
@@ -520,27 +561,33 @@ func request_melee()->void:
 func melee_pose_tick(f:PackedFloat32Array,dt:float,allowed:bool)->PackedFloat32Array:
 	var sandbox=host.sandbox;var brain=sandbox.brain;var role:String=sandbox.fighter_loadout
 	if not allowed or role in ["Fighter","Sheriff"] or not Melee.PROFILES.has(role):melee_action.clear();melee_queued=false;return f
-	var body:RigidBody3D=Melee.weapon_body(host,actor,20)
-	if not is_instance_valid(body):melee_action.clear();melee_queued=false;return f
+	var right_weapon:RigidBody3D=Melee.weapon_body(host,actor,20)
+	var left_weapon:RigidBody3D=Melee.weapon_body(host,actor,16)
+	var hand:int=int(melee_action.get("hand",16 if role=="Ninja" and sandbox.fighter_attack_count%2==1 and is_instance_valid(left_weapon) else 20))
+	if not is_instance_valid(Melee.weapon_body(host,actor,hand)):
+		melee_action.clear()
+		hand=20 if is_instance_valid(right_weapon) else 16
+	var body:RigidBody3D=Melee.weapon_body(host,actor,hand)
+	if not is_instance_valid(body) or host.runtime.is_severed(actor,hand):melee_action.clear();melee_queued=false;return f
 	var profile:Dictionary=Melee.PROFILES[role];var dir:Vector3=punch_view();dir.y=0.0;dir=dir.normalized()
 	var actual:PackedFloat32Array=host.runtime.part_frames(actor)
 	if actual.size()!=147:actual=f
-	var side:Vector3=dir.cross(Vector3.UP);var r:Array=host.agents[actor].rig
+	var side:Vector3=dir.cross(Vector3.UP)*(1.0 if hand==20 else -1.0);var r:Array=host.agents[actor].rig
 	if melee_action.is_empty() and melee_queued:
 		var move:String=sandbox.melee_move(role,sandbox.fighter_attack_count);sandbox.fighter_attack_count+=1
 		melee_queued=false;brain.spend_strike(actor,9.0)
-		melee_action={"move":move,"t":0.0,"duration":float(profile.duration)*0.78/brain.strike_pace(actor),"hit":false,"previous":Melee.strike_segment(brain,actor,actual,20,float(profile.length))}
-	var goal:Vector3=brain._p(f,18)+dir*0.27+side*0.06-Vector3.UP*0.16
+		melee_action={"move":move,"hand":hand,"t":0.0,"duration":float(profile.duration)*0.78/brain.strike_pace(actor),"hit":false,"previous":Melee.strike_segment(brain,actor,actual,hand,float(profile.length))}
+	var goal:Vector3=brain._p(f,hand-2)+dir*0.27+side*0.06-Vector3.UP*0.16
 	var blade:Vector3=(dir+Vector3.UP*0.55).normalized();var out:PackedFloat32Array=f
 	if not melee_action.is_empty():
 		melee_action.t=float(melee_action.t)+dt
 		var phase:float=clampf(float(melee_action.t)/float(melee_action.duration),0.0,1.0)
 		var move:String=melee_action.move;var drive:float=smoothstep(0.20,0.54,phase);var weight:float=smoothstep(0.0,0.16,phase)*(1.0-smoothstep(0.68,1.0,phase))
-		var twist:float=lerpf(-0.52,0.72,drive)*weight*(-1.0 if move=="reverse slash" else 1.0)
+		var twist:float=lerpf(-0.52,0.72,drive)*weight*(-1.0 if move=="reverse slash" else 1.0)*(1.0 if hand==20 else -1.0)
 		var lean:float=lerpf(-0.20,0.30,drive)*weight if move in ["overhead","thrust"] else 0.12*weight
 		for spine in [7,8,9,10]:
 			out=subtree(out,spine,Quaternion(native(side),lean*0.25)*Quaternion(Vector3.BACK,twist*0.25),r)
-		var shoulder:Vector3=brain._p(out,18);var attack:Vector3
+		var shoulder:Vector3=brain._p(out,hand-2);var attack:Vector3
 		match move:
 			"thrust":attack=shoulder+dir*lerpf(0.10,0.58,drive)-Vector3.UP*0.12;blade=dir
 			"overhead":attack=shoulder+Vector3.UP*lerpf(0.49,-0.20,drive)+dir*lerpf(-0.14,0.50,drive);blade=Vector3.UP.lerp(dir-Vector3.UP*0.3,drive).normalized()
@@ -548,23 +595,23 @@ func melee_pose_tick(f:PackedFloat32Array,dt:float,allowed:bool)->PackedFloat32A
 			"low slash":attack=shoulder+side*lerpf(0.4,-0.3,drive)+dir*0.38-Vector3.UP*0.30;blade=(side.lerp(-side,drive)+dir*0.7).normalized()
 			_:attack=shoulder+side*lerpf(0.45,-0.35,drive)+dir*(0.23+0.25*sin(drive*PI));blade=(side.lerp(-side,drive)+dir*0.7).normalized()
 		goal=goal.lerp(attack,weight)
-		var seg:PackedVector3Array=Melee.strike_segment(brain,actor,actual,20,float(profile.length))
+		var seg:PackedVector3Array=Melee.strike_segment(brain,actor,actual,hand,float(profile.length))
 		if phase>0.20 and phase<0.91 and not bool(melee_action.hit):_melee_sweep(body,seg,melee_action.previous,profile,role,move,dt)
 		melee_action.previous=seg
 		if phase>=1.0:melee_action.clear()
-	out=arm(out,18,goal,side-Vector3.UP);Melee.align_hand(brain,out,20,blade)
-	if not host.runtime.is_severed(actor,16):
-		if role in ["Axe","Bat","Katana","Berserk","Lancer"]:
-			out=arm(out,14,brain._p(out,20)+blade.normalized()*(0.30 if role=="Lancer" else -0.12),-side-Vector3.UP)
-		else:
-			var support:Vector3=brain._guard_target(out,dir,side,-1.0)
-			out=arm(out,14,support,-side-Vector3.UP)
+	out=arm(out,hand-2,goal,side-Vector3.UP);Melee.align_hand(brain,out,hand,blade)
+	var other:int=36-hand
+	if is_instance_valid(Melee.weapon_body(host,actor,other)) and not host.runtime.is_severed(actor,other):
+		var other_goal:Vector3=brain._p(out,other-2)+dir*0.25-side*0.06-Vector3.UP*0.17
+		out=arm(out,other-2,other_goal,-side-Vector3.UP)
+		Melee.align_hand(brain,out,other,(dir+Vector3.UP*0.40).normalized())
+	# Unoccupied arms retain authored locomotion and natural torso inheritance.
 	return out
 func _melee_sweep(_body:RigidBody3D,seg:PackedVector3Array,previous:PackedVector3Array,profile:Dictionary,role:String,move:String,dt:float)->void:
 	if seg.size()!=2 or previous.size()!=2:return
 	var candidates:Array=[]
 	for id in host.agents:
-		if id==actor:continue
+		if id==actor or Melee.same_team(host,actor,id):continue
 		if host.runtime.center(id).distance_squared_to(seg[0])<pow(float(profile.reach)+0.65,2):candidates.append(id)
 	var query:=PhysicsRayQueryParameters3D.new();query.collision_mask=1
 	var space:PhysicsDirectSpaceState3D=host.get_world_3d().direct_space_state
@@ -951,7 +998,7 @@ func tick(move:Vector2,dt:float)->void:
 		if current.size()!=147:return
 		host._release_native_authority(id);recovery.cancel(id);runtime.follow_mask(id,PackedFloat32Array(),0.0,0.0,0.0);runtime.task(id,"stop");runtime.animated(id,1)
 		var hip:Vector3=world(recovery._p(current,0));feet=Vector3(hip.x,recovery._floor(current),hip.z)
-		clear_stance();core=Core.new();core.yaw=wrapf(recovery._body_heading(current)+PI,-PI,PI);previous_pose=current;enter_pose=current;age=0;owned=true;last_clip="";look=Vector2.ZERO
+		clear_stance();pivot_clock=-1.0;core=Core.new();core.yaw=wrapf(recovery._body_heading(current)+PI,-PI,PI);previous_pose=current;enter_pose=current;age=0;owned=true;last_clip="";look=Vector2.ZERO
 		recovery.states[id]={"kind":"offboard","prev":current}
 	for prop in host.props:
 		if not is_instance_valid(prop) or prop==host.drag_prop:continue
@@ -988,6 +1035,7 @@ func tick(move:Vector2,dt:float)->void:
 	var was_air:bool=core.mode=="Air";var fall_speed:float=maxf(0,-core.velocity.y)
 	core.sandbox_turn=true
 	core.combat_facing=melee_facing
+	var old_yaw:float=core.yaw
 	var out:Dictionary=core.step(direction,grounded,normal,host.sandbox.sprint or PCBindings.down("sprint"),jump_requested,reverse,armed,wrapf(host.yaw+PI,-PI,PI),wall.get("normal",Vector3.ZERO),feet,query,climb_requested,release_requested,dt)
 	jump_requested=false;climb_requested=false;release_requested=false
 	var target_velocity:Vector3=out.velocity
@@ -1070,7 +1118,10 @@ func tick(move:Vector2,dt:float)->void:
 	# Normal locomotion remains on its existing authored clips and stance solver.
 	var stride_eligible:bool=grounded and loop and core.mode in ["Walk","Run","Sprint"] and not out.attached and not core.surface_stairs and not core.ground_thin and normal.y>0.90 and core.slide.length()<1.1 and wall.is_empty() and clip_blend>=blend_duration and root_step.length()>0.001
 	f=stabilize_stride(f,root_step,stride_eligible,dt)
-	f=lower_body_ik(f,grounded and not out.attached and core.mode in ["Stand","Walk","Run","Sprint","Land"],normal,root_step,dt)
+	var yaw_step:float=wrapf(core.yaw-old_yaw,-PI,PI)
+	var leg_grounded:bool=grounded and not out.attached and core.mode in ["Stand","Walk","Run","Sprint","Land"]
+	f=lower_body_ik(f,leg_grounded,normal,root_step,dt,yaw_step)
+	f=pivot_feet(f,leg_grounded and core.mode=="Stand" and core.horizontal(core.velocity).length()<0.6 and not core.ground_thin and not core.surface_stairs,yaw_step,dt)
 	if armed and not out.attached:f=aim_weapon_pose(f)
 	f=gta_punch_tick(f,dt,not armed and not out.attached and host.sandbox.fighter_loadout=="Fighter" and core.mode in ["Stand","Walk","Run","Sprint","Land"])
 	f=melee_pose_tick(f,dt,not armed and not out.attached and core.mode in ["Stand","Walk","Run","Sprint","Land"])

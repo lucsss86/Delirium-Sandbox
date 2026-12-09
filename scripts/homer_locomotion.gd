@@ -48,6 +48,7 @@ func drive(id:int,stick:Vector2,heading:float,run:bool,frame:PackedFloat32Array,
 	var panic:bool=host.sandbox.brain.time<float(host.sandbox.brains.get(id,{}).get("monster_panic_until",0.0))
 	var faster:bool=run and (panic or host.agents[id].get("monster_ability","")=="Runner")
 	if faster:speed*=1.48
+	elif run and host.sandbox!=null and id!=host.sandbox.hero and host.sandbox.brains.get(id,{}).get("state","")=="Pursue":speed*=1.12
 	# Avoid adding speed during sharp direction reversals. Native steps handle the turn.
 	if angle>0.55:speed*=turn_scale(angle)
 	if not masses.has(id):

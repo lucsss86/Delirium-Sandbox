@@ -238,33 +238,38 @@ func decide(brain,id:int,b:Dictionary,p:Vector3,role:String)->bool:
 			if away.length_squared()<.01:away=Vector3.BACK
 			b["monster_panic_until"]=brain.time+.65;b["fear"]=1.0;b["state"]="Flee monster";brain._go(id,b,p,p+away.normalized()*8.0,true);return true
 	return false
-func reaction_fight(brain,id:int,dt:float)->void:
+func reaction_fight(brain,id:int,dt:float,enemy_override:int=-1,monster:bool=true)->void:
 	var b:Dictionary=host.sandbox.brains.get(id,{})
-	var p:Vector3=host.runtime.center(id);var enemy:int=_nearest(p,id)
-	if enemy<0:return
+	var p:Vector3=host.runtime.center(id);var enemy:int=_nearest(p,id) if monster else enemy_override
+	if enemy<0 or not host.sandbox._alive(enemy):return
 	var f:PackedFloat32Array=host.runtime.part_frames(id)
 	if f.size()!=147:return
 	var q:Vector3=host.runtime.center(enemy);var dir:Vector3=q-p;dir.y=0.0
 	var gap:float=dir.length();dir=dir.normalized()
-	b["state"]="Relentless attack";b["target"]=enemy
-	brain.locomotion.drive(id,Vector2(0.0,clampf(gap-1.0,0.0,1.0)),atan2(-dir.x,-dir.z),true,f,true)
-	if gap>2.7:return
-	var a:Dictionary=b.get("relentless_attack",{})
-	if a.is_empty() or float(a.t)>.85 or int(a.target)!=enemy:
+	b["state"]="Relentless attack" if monster else "Fight";b["target"]=enemy
+	brain.locomotion.drive(id,Vector2(0.0,clampf(gap-(1.0 if monster else 0.86),0.0,1.0)),atan2(-dir.x,-dir.z),true,f,true)
+	if gap>(2.7 if monster else 1.45):return
+	var attack_key:String="relentless_attack" if monster else "fighter_reach_attack"
+	var a:Dictionary=b.get(attack_key,{})
+	if a.is_empty() or float(a.t)>(0.85 if monster else 0.72/brain.strike_pace(id)) or int(a.target)!=enemy:
 		var hand:int=16 if rng.randf()<.5 else 20
 		if host.runtime.is_severed(id,hand):hand=36-hand
 		if host.runtime.is_severed(id,hand):return
-		a={"t":0.0,"target":enemy,"hand":hand,"previous":brain._p(f,hand),"hit":false,"power":1.0};b["relentless_attack"]=a
+		a={"t":0.0,"target":enemy,"hand":hand,"previous":brain._p(f,hand),"hit":false,"power":1.0 if monster else 0.72};b[attack_key]=a
+		if not monster:brain.spend_strike(id,9.0)
 	a.t=float(a.t)+dt
 	var hand:int=a.hand
-	if host.runtime.is_severed(id,hand):b.erase("relentless_attack");return
+	if host.runtime.is_severed(id,hand):b.erase(attack_key);return
 	var now:Vector3=brain._p(f,hand)
-	var goal:Vector3= q+Vector3.UP*.12 if float(a.t)>.20 else brain._p(f,hand-2)-dir*.18+Vector3.UP*.1
+	var target_frame:PackedFloat32Array=host.runtime.part_frames(enemy)
+	var target_point:Vector3=q+Vector3.UP*.12
+	if not monster and target_frame.size()==147:target_point=brain._p(target_frame,10)
+	var goal:Vector3=target_point if float(a.t)>.20 else brain._p(f,hand-2)-dir*.18+Vector3.UP*.1
 	var out:PackedFloat32Array=f.duplicate();brain._arm_pose(out,f,hand-2,goal,Vector3.DOWN)
 	var weights:=PackedFloat32Array();weights.resize(21)
 	for j in range(hand-3,hand+1):weights[j]=1.0 if not host.runtime.is_severed(id,j) else 0.0
 	host.runtime.stable_animator(id,out,weights)
 	if float(a.t)>.20 and float(a.t)<.65:
-		var drive:Vector3=(goal-now).limit_length(.4)*18.0
+		var drive:Vector3=(goal-now).limit_length(.4 if monster else .30)*(18.0 if monster else 12.0)*clampf(dt*60.0,0.0,1.0)
 		host.runtime.impulse(id,hand,now,drive);brain._physical_hit(id,a,f)
 	a.previous=now
