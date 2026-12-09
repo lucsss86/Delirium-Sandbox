@@ -1,5 +1,5 @@
-Native SDK commit c8eef2cb007d7c0d7c265cfddcc7c2afd8955b98
-Workflow https://github.com/lucsss86/Open-Delirium-PlusPlus/actions/runs/48311790621
+Native SDK commit a8c27342d0516fc2c3a1e06643f5d265a9d1f591
+Workflow https://github.com/lucsss86/Open-Delirium-PlusPlus/actions/runs/48320128170
 Android ARM64, Linux x86_64, Windows x86_64 SDK binaries from same commit.
 All 131 required exports present per platform. Linux runtime tested.
-Wilma native asset frames, animation retarget, immediate wall brace and palm-contact release push, stronger upper-body object attention. Prior headlook correction retained.
+Independent wall surface contacts, original brace wrist alignment, persistent hazard gaze, reach-driven torso response. Downward curl still needs tuning (strict orbit test fails); see test log.

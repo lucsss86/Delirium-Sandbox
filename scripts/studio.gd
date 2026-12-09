@@ -215,6 +215,7 @@ var support_stable:Dictionary={}
 var native_pose_previous:Dictionary={}
 var native_release_until:Dictionary={}
 var native_move_inputs:Dictionary={}
+var wilma_idle_owned:Dictionary={}
 var blood_enabled:=true
 var native_following:Dictionary={}
 var advisor_ticks:=0
@@ -768,7 +769,7 @@ func _remove_homer() -> void:
 	if awareness_controller!=null:awareness_controller.erase(selected)
 	if morpheme!=null:morpheme.remove_actor(selected)
 	native_following.erase(selected)
-	native_pose_previous.erase(selected);native_release_until.erase(selected);native_move_inputs.erase(selected);support_stable.erase(selected)
+	native_pose_previous.erase(selected);native_release_until.erase(selected);native_move_inputs.erase(selected);support_stable.erase(selected);wilma_idle_owned.erase(selected)
 	bone_meshes.erase(selected)
 	_discard_actor_voxels(agents[selected]["nodes"])
 	if recovery != null: recovery.erase(selected)
@@ -1213,6 +1214,21 @@ func _sync_native_network()->void:
 		var packet:Dictionary=awareness_controller.native_packet(id) if actor_network and not automatic and not foreign and awareness_controller!=null else {}
 		if packet.is_empty():runtime.network_hazard(id,0,PackedFloat32Array())
 		else:runtime.network_hazard(id,int(packet["id"]),packet["data"])
+		# Idle supplies a low-priority native muscle target, not a kinematic pose.
+		# Skip foreign animation owners; the native hazard controller can preempt
+		# the arm weights on the very same step.
+		if agents[id].get("character_model","")=="Wilma" and recovery!=null:
+			var physical_role:bool=sandbox!=null and sandbox.brain.physical(id)
+			var desired:Vector3=native_move_inputs.get(id,Vector3.ZERO)
+			var eligible:bool=not foreign and not fighter_animation and not physical_role and not runtime.task_running(id) and runtime.is_balancing(id) and not runtime.is_fallen(id) and desired.length()<0.10 and runtime.velocity(id).length()<0.28 and recovery.feet_supported(id)
+			if eligible and not recovery.has_cuts(id):
+				var f:PackedFloat32Array=recovery.wilma_idle_target(id,runtime.part_frames(id),sim_elapsed+float(id)*0.73)
+				if f.size()==147 and runtime.follow_arms(id,f,0.72)>=0:wilma_idle_owned[id]=true
+			elif wilma_idle_owned.has(id):
+				# Never clear another owner's new animation. PSAnimate's short
+				# timeout and native reaction gate handle foreign handoff.
+				if not foreign and not fighter_animation and not physical_role:runtime.follow_arms(id,PackedFloat32Array(),0.0)
+				wilma_idle_owned.erase(id)
 
 func _physics_process(delta:float) -> void:
 	if lan!=null and lan.is_client() and not lan.skate_room:lan.client_tick(delta);return

@@ -97,8 +97,12 @@ func tick(id:int,b:Dictionary,dt:float,profile:Dictionary)->bool:
 	s.feet=next
 	var clip:String=out.clip
 	var pose:PackedFloat32Array=bank.retarget(h.agents[id].rig,clip,float(out.time),bool(out.loop),next,core.yaw)
+	if r._wilma(id) and clip.to_lower().contains("idle") and not r.wilma_idle_clip.is_empty():
+		var sample:PackedFloat32Array=r._sample_actor(id,"wilma_idle",fposmod(brain.time+float(id)*0.73,6.4)/6.4)
+		pose=r._placed(sample,Vector3(next.x,-next.z,next.y+1.0),Quaternion(Vector3.BACK,r._body_heading(pose)-r._body_heading(sample)))
+		clip="wilma_idle"
 	if pose.size()!=147:release(id);return false
-	pose=r._ground_clip(pose,next.y)
+	pose=r._ground_clip(pose,next.y,id)
 	if s.clip!=clip:
 		s.from=s.pose;s.age=0.0;s.clip=clip
 	s.age+=dt
@@ -107,7 +111,7 @@ func tick(id:int,b:Dictionary,dt:float,profile:Dictionary)->bool:
 		for k in range(21):r._write(old,k,r._p(old,k)+shift,r._q(old,k))
 		pose=h.offboard_sandbox.blend(old,pose,smoothstep(0.0,0.23,float(s.age)))
 		for k in range(1,21):brain.sandbox.player_tools._reattach(pose,pose,h.agents[id].rig,k,true)
-		pose=r._ground_clip(pose,next.y)
+		pose=r._ground_clip(pose,next.y,id)
 	pose=expressive_pose(id,pose,b,profile,s,dt)
 	if wound>0.22 and float(s.get("expression_weight",0.0))<0.35:
 		var part:int=int(h.injuries.states.get(id,{}).get("part",-1))
@@ -296,6 +300,11 @@ func physical_tick(id:int,b:Dictionary,dt:float,profile:Dictionary)->void:
 			if h.injuries.usable(id,upper+2):
 				brain._arm_pose(out,f,upper,brain._p(f,10).lerp(brain._p(f,part),.7),Vector3.DOWN);arm_weight=.66;b["wound_motion"]=true
 	else:b.erase("wound_motion")
+	if not moving and not express and wound<=.22 and h.recovery._wilma(id):
+		var idle:PackedFloat32Array=h.recovery.wilma_idle_target(id,f,brain.time+float(id)*0.73)
+		if idle.size()==147 and rt.follow_arms(id,idle,.72)>=0:
+			s.owned=false # The native hazard layer must remain enabled during idle.
+			return
 	if arm_weight>0.001 or leg_weight>0.001:
 		if express and leg_weight<=.001:
 			brain.gesture_drive(id,out,arm_weight)

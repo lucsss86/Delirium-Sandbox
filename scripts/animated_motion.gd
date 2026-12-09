@@ -25,6 +25,7 @@ var world: World3D
 var profiles: Dictionary = {}
 var actor_rigs:Dictionary={}
 var male_asset_rotations:Array[Quaternion]=[]
+var wilma_idle_clip:Dictionary={}
 var action_states: Dictionary = {}
 var aim_states:Dictionary={}
 var frozen: Dictionary = {}
@@ -35,6 +36,8 @@ const N := 21
 func _init(engine, definition:Array, gta1040:bool=false) -> void:
 	runtime=engine
 	rig=definition
+	var authored:Variant=JSON.parse_string(FileAccess.get_file_as_string("res://assets/animations/wilma-idle.json"))
+	if authored is Dictionary and authored.get("frames",[]).size()>1:wilma_idle_clip=authored
 	var clip_path: String = "res://assets/animations/clips-gta1040.json" if gta1040 else "res://assets/animations/clips.json"
 	var base:String=clip_path.trim_suffix(".json")
 	var index:Variant=JSON.parse_string(FileAccess.get_file_as_string(base+".index.json"))
@@ -46,10 +49,13 @@ func _init(engine, definition:Array, gta1040:bool=false) -> void:
 				var at:int=int(entry.get("offset",-1));var count:int=int(entry.get("frame_count",0))
 				if at<0 or count<=0 or at+count*FRAME_WORDS*4>bank.get_length():valid=false;break
 			if valid:
-				clip_bank=bank;clips=index["clips"];return
+				clip_bank=bank;clips=index["clips"]
+				if not wilma_idle_clip.is_empty():clips["wilma_idle"]=wilma_idle_clip
+				return
 	# Original assets retained as a compatibility fallback.
 	var parsed:Variant=JSON.parse_string(FileAccess.get_file_as_string(clip_path))
 	if parsed is Dictionary:clips=parsed
+	if not wilma_idle_clip.is_empty():clips["wilma_idle"]=wilma_idle_clip
 func _packed_clip(name:String)->PackedFloat32Array:
 	if frame_cache.has(name):
 		frame_lru.erase(name);frame_lru.append(name)
@@ -77,7 +83,7 @@ func _sample(name:String,phase:float)->PackedFloat32Array:
 	var a:PackedFloat32Array
 	var b:PackedFloat32Array
 	var x:float
-	if clip_bank!=null:
+	if clip_bank!=null and name!="wilma_idle":
 		var count:int=int(clips[name]["frame_count"])
 		x=clampf(phase,0,1)*(count-1)
 		var packed:PackedFloat32Array=_packed_clip(name)
@@ -121,6 +127,8 @@ func _connected_pose(id:int,f:PackedFloat32Array)->PackedFloat32Array:
 		_write(out,i,pos,rot)
 	return out
 func _sample_actor(id:int,name:String,phase:float)->PackedFloat32Array:
+	if _wilma(id) and name in ["wilma_idle","idle","civilian_idle","bandit_idle","cop_idle"] and not wilma_idle_clip.is_empty():
+		return _connected_pose(id,_sample("wilma_idle",phase))
 	var f:=_sample(name,phase)
 	if not _wilma(id) or f.size()!=N*7 or not _load_male_asset_rotations():return f
 	var local:Array=actor_rigs[id]
@@ -131,6 +139,13 @@ func _sample_actor(id:int,name:String,phase:float)->PackedFloat32Array:
 		var rot:=(_q(f,i)*male_asset_rotations[i].inverse()*neutral).normalized()
 		_write(out,i,_p(f,i),rot)
 	return _connected_pose(id,out)
+func wilma_idle_target(id:int,actual:PackedFloat32Array,time:float)->PackedFloat32Array:
+	if not _wilma(id) or wilma_idle_clip.is_empty() or actual.size()!=N*7:return PackedFloat32Array()
+	var duration:float=float(wilma_idle_clip.duration)
+	var sample:=_sample_actor(id,"wilma_idle",fposmod(time,duration)/duration)
+	var turn:=Quaternion(Vector3.BACK,_body_heading(actual)-_body_heading(sample))
+	var root:=_p(actual,0)-turn*_p(sample,0)
+	return _placed(sample,root,turn)
 func _yaw(q:Quaternion)->float:
 	var a:Vector3=q*Vector3(0,1,0)
 	return atan2(a.y,a.x)
@@ -142,16 +157,17 @@ func _placed(f:PackedFloat32Array,root:Vector3,turn:Quaternion)->PackedFloat32Ar
 	var out:=PackedFloat32Array()
 	for i in range(N):_put(out,root+turn*_p(f,i),(turn*_q(f,i)).normalized())
 	return out
-func _floor(f:PackedFloat32Array)->float:
+func _floor(f:PackedFloat32Array,id:int=-1)->float:
+	var geometry:Array=actor_rigs.get(id,rig)
 	var low:=INF
 	for i in range(N):
 		var q:=_q(f,i)
 		var p:=_p(f,i)
-		var radius:float=float(rig[i]["radius"])
-		var h:float=float(rig[i]["half"])
+		var radius:float=float(geometry[i]["radius"])
+		var h:float=float(geometry[i]["half"])
 		var extent:float=radius+absf((q*Vector3.UP).z)*h
-		if rig[i].get("boxed")!=null:
-			var box:Array=rig[i]["boxed"]
+		if geometry[i].get("boxed")!=null:
+			var box:Array=geometry[i]["boxed"]
 			extent=absf((q*Vector3.RIGHT).z)*float(box[0])+absf((q*Vector3.UP).z)*float(box[1])+absf((q*Vector3.BACK).z)*float(box[2])
 		low=minf(low,p.z-extent)
 	return low
@@ -190,8 +206,8 @@ func _ground(f:PackedFloat32Array)->float:
 		var hit:=world.direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(p.x,p.z+0.3,-p.y),Vector3(p.x,p.z-2.0,-p.y)))
 		if not hit.is_empty():return float(hit["position"].y)
 	return maxf(0.0,_floor(f))
-func _ground_clip(f:PackedFloat32Array,ground:float)->PackedFloat32Array:
-	return _shift_z(f,ground+0.012-_floor(f))
+func _ground_clip(f:PackedFloat32Array,ground:float,id:int=-1)->PackedFloat32Array:
+	return _shift_z(f,ground+0.012-_floor(f,id))
 func has_cuts(id:int)->bool:
 	for i in range(1,N):
 		if runtime.is_severed(id,i):return true
@@ -270,9 +286,9 @@ func begin(id:int)->bool:
 			best=cost;name=candidate;turn=q;root=_p(lay,0)-q*_p(f,0)
 	var ground:=_ground(lay)
 	root.z=ground+1.0
-	var first:=_ground_clip(_placed(_sample_actor(id,name,0.0),root,turn),ground)
+	var first:=_ground_clip(_placed(_sample_actor(id,name,0.0),root,turn),ground,id)
 	for i in range(5):
-		if not recovery_clear(id,_ground_clip(_placed(_sample_actor(id,name,float(i)/4.0),root,turn),ground)):return false
+		if not recovery_clear(id,_ground_clip(_placed(_sample_actor(id,name,float(i)/4.0),root,turn),ground,id)):return false
 	runtime.follow_mask(id,PackedFloat32Array(),0.0,0.0,0.0)
 	runtime.task(id,"stop")
 	runtime.animated(id,1)
@@ -333,10 +349,10 @@ func tick(id:int,dt:float,automatic:bool,held:bool,_override:PackedFloat32Array)
 		st["t"]=float(st["t"])+dt
 		var t:float=st["t"]
 		var duration:float=clips[st["clip"]]["duration"]
-		var f:=_ground_clip(_placed(_sample_actor(id,st["clip"],t/duration),st["root"],st["turn"]),float(st["ground"]))
+		var f:=_ground_clip(_placed(_sample_actor(id,st["clip"],t/duration),st["root"],st["turn"]),float(st["ground"]),id)
 		var u:=clampf(t/0.6,0,1)
 		f=_blend_offset(f,st["first"],st["lay"],1.0-u*u*(3-2*u))
-		var penetration:float=float(st["ground"])-_floor(f)
+		var penetration:float=float(st["ground"])-_floor(f,id)
 		if penetration>0.035:f=_shift_z(f,penetration-0.025)
 		if has_cuts(id) or not recovery_clear(id,f):cancel(id);return "Get-up paused: blocked or injured"
 		if not _apply(id,f,st["prev"],dt):cancel(id);return "Animation handoff failed"
@@ -435,7 +451,8 @@ func locomotion(id:int,move:Vector2,camera_yaw:float,dt:float,held:bool,world:Wo
 	if view_active and not stopping and not idle_now:
 		var directional:String=player_view_owner.directional_clip(move,gait)
 		if clips.has(directional):active_clip=directional
-	if not stopping and clips.has(role+"_"+active_clip):active_clip=role+"_"+active_clip
+	if not stopping and idle_now and _wilma(id) and clips.has("wilma_idle"):active_clip="wilma_idle"
+	elif not stopping and clips.has(role+"_"+active_clip):active_clip=role+"_"+active_clip
 	if view_active:
 		st["turn"]=Quaternion(Vector3(0,0,1),float(st["view_heading"])-_view_clip_heading(active_clip))
 	if str(st.get("last_clip",""))!=active_clip:
@@ -467,7 +484,7 @@ func locomotion(id:int,move:Vector2,camera_yaw:float,dt:float,held:bool,world:Wo
 	next.z=lerpf(root.z,float(floor_hit["position"].y)+1.0,minf(1,dt*16.0))
 	st["root"]=next;st["t"]=float(st["t"])+dt*(1.0 if idle_now else move.length()*gait_rate)
 	var clip_phase:float=clampf(float(st["t"])/duration,0,1) if stopping else fposmod(float(st["t"]),duration)/duration
-	var f:=_ground_clip(_placed(_sample_actor(id,active_clip,clip_phase),next,st["turn"]),next.z-1.0)
+	var f:=_ground_clip(_placed(_sample_actor(id,active_clip,clip_phase),next,st["turn"]),next.z-1.0,id)
 	if role!="normal" and not _wilma(id):f=_foot_ik(f,next.z-1.0,world)
 	st["blend_t"]=float(st.get("blend_t",0.0))+dt
 	var fade:float=smoothstep(0.0,0.22,float(st["blend_t"]))
@@ -524,9 +541,9 @@ func action_tick(id:int,dt:float)->void:
 		var ground:=world.direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(next.x,start.z+0.25,-next.y),Vector3(next.x,start.z-1.4,-next.y)))
 		if wall.is_empty() and not ground.is_empty() and absf(float(ground["position"].y)-float(st["ground"]))<0.30:
 			st["ground"]=float(ground["position"].y);next.z=float(st["ground"])+1.0;st["root"]=next
-	var f:=_ground_clip(_placed(_sample_actor(id,st["clip"],float(st["t"])/duration),st["root"],st["turn"]),float(st["ground"]))
+	var f:=_ground_clip(_placed(_sample_actor(id,st["clip"],float(st["t"])/duration),st["root"],st["turn"]),float(st["ground"]),id)
 	var k:=1.0-clampf(float(st["t"])/0.15,0,1)
-	var first:=_ground_clip(_placed(_sample_actor(id,st["clip"],0.0),st["root"],st["turn"]),float(st["ground"]))
+	var first:=_ground_clip(_placed(_sample_actor(id,st["clip"],0.0),st["root"],st["turn"]),float(st["ground"]),id)
 	f=_blend_offset(f,first,st["lay"],k)
 	if not _apply(id,f,st["prev"],dt) or float(st["t"])>=duration:
 		interrupt_action(id)
