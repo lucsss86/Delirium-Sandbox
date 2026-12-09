@@ -247,9 +247,6 @@ func reaction_fight(brain,id:int,dt:float)->void:
 	var q:Vector3=host.runtime.center(enemy);var dir:Vector3=q-p;dir.y=0.0
 	var gap:float=dir.length();dir=dir.normalized()
 	b["state"]="Relentless attack";b["target"]=enemy
-	if host.runtime.is_fallen(id) and not host.runtime.task_running(id) and not host.recovery.shot_locked(id) and gap>1.5 and clock>=float(b.get("monster_rise_at",0.0)):
-		b["monster_rise_at"]=clock+1.5
-		if host.recovery._grounded_for_getup(id,f) and host.recovery.recovery_clear(id,f):host.runtime.recover(id,.75)
 	brain.locomotion.drive(id,Vector2(0.0,clampf(gap-1.0,0.0,1.0)),atan2(-dir.x,-dir.z),true,f,true)
 	if gap>2.7:return
 	var a:Dictionary=b.get("relentless_attack",{})

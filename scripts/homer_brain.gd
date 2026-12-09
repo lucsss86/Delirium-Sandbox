@@ -40,6 +40,8 @@ var actions:Dictionary={}
 var relationships:Dictionary={}
 var learned:Dictionary={}
 var ground_wait:Dictionary={}
+var custom_rise:Dictionary={}
+var custom_rise_retry:Dictionary={}
 var pointing:Dictionary={}
 var looking:Dictionary={}
 var walk_net:=""
@@ -137,7 +139,7 @@ func clear()->void:
 	living.clear();emotions.clear();threats.clear();exploration.clear();situations.clear()
 	locomotion.clear();next_decision.clear();turn_sent.clear();turn_point.clear()
 	heavy_contact_until.clear();combat_skill.clear();queued_combat.clear();stamina.clear();stamina_wait.clear();player_sequence.clear();manual_vectors.clear();hand_links.clear();manual_active.clear();manual_grab=false;manual_guard=false;player_aiming.clear();player_fire_pending=false;player_fire_at=Vector3.INF;player_next_fire=0.0
-	voice.clear();memories.clear();identities.clear();turning.clear();native_aim.clear();health_seen.clear();cut_seen.clear();dying.clear();fatal_motion.clear();death_finalized.clear();throws.clear();gaze_until.clear();focus.clear();restrained.clear();actions.clear();relationships.clear();learned.clear();ground_wait.clear();pointing.clear();looking.clear();time=0.0;decision_clock=0.0
+	voice.clear();memories.clear();identities.clear();turning.clear();native_aim.clear();health_seen.clear();cut_seen.clear();dying.clear();fatal_motion.clear();death_finalized.clear();throws.clear();gaze_until.clear();focus.clear();restrained.clear();actions.clear();relationships.clear();learned.clear();ground_wait.clear();custom_rise.clear();custom_rise_retry.clear();pointing.clear();looking.clear();time=0.0;decision_clock=0.0
 func remove(id:int)->void:
 	reaction_gun_intent.erase(id)
 	living.forget(id);emotions.forget(id);threats.forget(id);exploration.remove(id);situations.forget(id)
@@ -153,7 +155,7 @@ func remove(id:int)->void:
 		if restrained[k]==id:
 			restrained.erase(k)
 			if host.agents.has(k) and not host.recovery.shot_locked(k):host.runtime.follow_mask(k,PackedFloat32Array(),0.0,0.0,0.0)
-	actions.erase(id);learned.erase(id);ground_wait.erase(id);pointing.erase(id);looking.erase(id)
+	actions.erase(id);learned.erase(id);ground_wait.erase(id);custom_rise.erase(id);custom_rise_retry.erase(id);pointing.erase(id);looking.erase(id)
 	for key in relationships.keys():
 		if key.begins_with(str(id)+":") or key.ends_with(":"+str(id)):relationships.erase(key)
 	for other in actions.keys():
@@ -1371,6 +1373,8 @@ func tick(dt:float,player_move:Vector2)->void:
 	var decide:bool=decision_clock>=0.18
 	if decide:decision_clock=0.0
 	for id in sandbox.roles.keys():
+		if custom_rise.has(id) or (host.agents.has(id) and host.monsters.relentless(id) and host.runtime.is_fallen(id)):
+			if _custom_body_rise(id,dt):continue
 		if living.vehicles.tick(id,dt) or living.motion.seat_tick(id,dt):continue
 		if host._skate_owns(id) or fatal_motion.has(id):continue
 		if sandbox._alive(id) and (not actions.has(id) or (id!=sandbox.hero and actions[id]["kind"]=="Box guard")) and not (id==sandbox.hero and manual_guard) and time>=float(stamina_wait.get(id,0.0)):
@@ -1405,7 +1409,7 @@ func tick(dt:float,player_move:Vector2)->void:
 			# Release stale learned-walk ownership after landing, never during a native reaction.
 			if sandbox._alive(id) and host.runtime.is_fallen(id) and not host.runtime.task_running(id) and not host.recovery.shot_locked(id) and not host.freefall_actors.has(id) and not host._awareness_busy(id):
 				_stop_learned(id)
-				if host.agents[id].get("body","Average")!="Average":_custom_body_rise(id,dt)
+				if host.agents[id].get("body","Average")!="Average" and not host.monsters.relentless(id):_custom_body_rise(id,dt)
 			else:ground_wait.erase(id)
 			continue
 		if id!=sandbox.hero and not Fighters.PROFILES.has(str(sandbox.roles[id])):
@@ -1436,7 +1440,8 @@ func tick(dt:float,player_move:Vector2)->void:
 		if id==sandbox.hero and sandbox.equipped=="Gun":_release_manual(id);continue
 		if not physical(id):continue
 		if host.agents[id].get("body","Average")!="Average" and host.runtime.is_fallen(id):
-			_custom_body_rise(id,dt);continue
+			if not host.monsters.relentless(id):_custom_body_rise(id,dt)
+			continue
 		ground_wait.erase(id)
 		if id==sandbox.hero:
 			var pace:float=0.45 if sandbox.player_tools.crouched else 1.0
@@ -1494,15 +1499,158 @@ func tick(dt:float,player_move:Vector2)->void:
 			var frame:PackedFloat32Array=host.runtime.part_frames(id)
 			if frame.size()==147:_face_target(id,frame,host.runtime.center(int(focus[id])))
 
-func _custom_body_rise(id:int,dt:float)->void:
-	if not host.auto_recovery or not sandbox._alive(id) or host.drag_id==id or host.recovery.frozen.has(id) or host.recovery.active(id) or host.recovery.shot_locked(id) or host.runtime.task_running(id) or host.freefall_actors.has(id) or host._native_owns(id) or host._awareness_busy(id) or restrained.has(id) or actions.has(id):return
-	if host.injuries!=null and (host.injuries.mobility(id)<=0.0 or host.injuries.owns(id)):return
-	var frame:PackedFloat32Array=host.runtime.part_frames(id)
-	if not host.recovery._grounded_for_getup(id,frame) or host.runtime.velocity(id).length()>=0.35:
-		ground_wait.erase(id);return
-	ground_wait[id]=float(ground_wait.get(id,0.0))+dt
-	if float(ground_wait[id])>1.5 and host.recovery.recovery_clear(id,frame):
-		host.runtime.recover(id,0.5);ground_wait[id]=-2.0
+func _rise_stop(id:int,retry:float=1.2)->void:
+	if custom_rise.has(id) and host.agents.has(id):
+		host.runtime.stable_animator(id,PackedFloat32Array(),PackedFloat32Array())
+	custom_rise.erase(id);ground_wait.erase(id);custom_rise_retry[id]=time+retry
+
+func _rise_ground(at:Vector3)->Vector3:
+	var hit:Dictionary=host.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(at+Vector3.UP*0.40,at-Vector3.UP*2.0,1))
+	if hit.is_empty() or Vector3(hit.normal).y<0.55:return Vector3.INF
+	return hit.position
+
+func _rise_rest_q(r:Array,k:int)->Quaternion:
+	var q:Array=r[k].frame.rot
+	return Quaternion(float(q[0]),float(q[1]),float(q[2]),float(q[3])).normalized()
+
+func _rise_write_rotation(out:PackedFloat32Array,k:int,q:Quaternion)->void:
+	q=q.normalized()
+	out[k*7+3]=q.x;out[k*7+4]=q.y;out[k*7+5]=q.z;out[k*7+6]=q.w
+
+func _custom_body_rise(id:int,dt:float)->bool:
+	var active:bool=custom_rise.has(id)
+	if not host.auto_recovery or not sandbox._alive(id) or host.drag_id==id or host.recovery.frozen.has(id) or host.recovery.active(id) or host.recovery.shot_locked(id) or host.runtime.task_running(id) or host.freefall_actors.has(id) or host._native_owns(id) or host._awareness_busy(id) or restrained.has(id) or (host.fire_system!=null and host.fire_system.active(id)):
+		if active:_rise_stop(id)
+		return false
+	if host.injuries!=null and (host.injuries.mobility(id)<=0.0 or host.injuries.owns(id)):
+		if active:_rise_stop(id)
+		return false
+	if not active and time<float(custom_rise_retry.get(id,0.0)):return false
+	var f:PackedFloat32Array=host.runtime.part_frames(id)
+	if f.size()!=147:return false
+	var rt=host.runtime
+	if rt.is_severed(id,1) or rt.is_severed(id,4) or rt.is_severed(id,12):
+		if active:_rise_stop(id)
+		return false
+	var r:Array=host.agents[id].rig
+	var pelvis:Vector3=_p(f,0);var chest:Vector3=_p(f,10)
+	var body_up:Vector3=(_p(f,12)-pelvis).normalized()
+	var velocity:Vector3=rt.velocity(id)
+	var floor:Vector3=_rise_ground(pelvis)
+	if floor==Vector3.INF:
+		if active:_rise_stop(id)
+		return false
+	if not active:
+		if not rt.is_fallen(id) or not host.recovery._grounded_for_getup(id,f) or velocity.length()>0.55:
+			ground_wait.erase(id);return false
+		ground_wait[id]=float(ground_wait.get(id,0.0))+dt
+		if float(ground_wait[id])<0.65:return true
+		if not host.recovery.recovery_clear(id,f):return false
+		if actions.has(id):finish(id)
+		queued_combat.erase(id);_release_manual(id);_stop_learned(id);emotions.release(id)
+		if sandbox.brains.has(id):sandbox.brains[id].erase("relentless_attack")
+		rt.stable_animator(id,PackedFloat32Array(),PackedFloat32Array())
+		var side:Vector3=_p(f,4)-_p(f,1);side.y=0.0
+		if side.length_squared()<0.01:side=Vector3.RIGHT
+		var forward:Vector3=Vector3.UP.cross(side.normalized()).normalized()
+		custom_rise[id]={"t":0.0,"phase":0,"phase_t":0.0,"stable":0.0,"forward":forward}
+	var state:Dictionary=custom_rise[id]
+	state.t=float(state.t)+dt;state.phase_t=float(state.phase_t)+dt
+	if float(state.t)>8.0 or velocity.length()>3.5:
+		_rise_stop(id,1.8);return false
+	var forward:Vector3=state.forward
+	var side:Vector3=forward.cross(Vector3.UP).normalized()
+	var supports:Array[int]=[]
+	for k in [0,2,3,5,6,7,8,9,10,15,16,19,20]:
+		if not rt.is_severed(id,k) and host.recovery._supported_part(id,f,k):supports.append(k)
+	var feet:bool=host.recovery.feet_supported(id,f)
+	var hand_support:bool=16 in supports or 20 in supports or 15 in supports or 19 in supports
+	var phase:int=state.phase
+	var rest_side:Vector3=Vector3(r[4].frame.pos[0]-r[1].frame.pos[0],r[4].frame.pos[1]-r[1].frame.pos[1],0).normalized()
+	var rest_forward:Vector3=Vector3.UP # replaced with native Z-up cross below
+	rest_forward=Vector3(0,0,1).cross(rest_side).normalized()
+	var face_native:Vector3=host.recovery._q(f,10)*_rise_rest_q(r,10).inverse()*rest_forward
+	var face:Vector3=Vector3(face_native.x,face_native.z,-face_native.y)
+	if phase==0 and (face.y<-0.48 or body_up.y>0.45):
+		state.phase=1;state.phase_t=0.0;phase=1
+	if phase==1 and hand_support and (feet or 2 in supports or 5 in supports) and float(state.phase_t)>0.18:
+		state.phase=2;state.phase_t=0.0;phase=2
+	if phase==2 and body_up.y>0.65 and feet:
+		state.phase=3;state.phase_t=0.0;phase=3
+	var leg_length:float=maxf(0.25,(_p(f,1).distance_to(_p(f,2))+_p(f,2).distance_to(_p(f,3))+_p(f,4).distance_to(_p(f,5))+_p(f,5).distance_to(_p(f,6)))*0.5)
+	var hip_height:float=pelvis.y-floor.y
+	var out:PackedFloat32Array=f.duplicate()
+	var weights:=PackedFloat32Array();weights.resize(21)
+	# Live IK uses actual limb lengths, including randomized distorted proportions.
+	for upper in [14,18,1,4]:
+		var tip:int=upper+2
+		if rt.is_severed(id,upper) or rt.is_severed(id,upper+1) or rt.is_severed(id,tip):continue
+		var sign_value:float=-1.0 if upper in [14,1] else 1.0
+		var goal:Vector3
+		if upper>=14:
+			var arm_length:float=_p(f,upper).distance_to(_p(f,upper+1))+_p(f,upper+1).distance_to(_p(f,tip))
+			var plant:Vector3=chest+forward*arm_length*0.22+side*sign_value*arm_length*0.32
+			var ground:Vector3=_rise_ground(plant)
+			if ground==Vector3.INF:ground=floor
+			goal=Vector3(plant.x,ground.y+maxf(0.03,float(r[tip].radius)),plant.z)
+			if phase==0:goal=chest+side*sign_value*arm_length*0.36+forward*arm_length*0.30-Vector3.UP*arm_length*0.22
+			if phase==3:goal=_p(f,upper)+forward*arm_length*0.18+side*sign_value*arm_length*0.14-Vector3.UP*arm_length*0.83
+			_arm_pose(out,f,upper,goal,side*sign_value-forward*0.3)
+		else:
+			var plant:Vector3=pelvis-forward*leg_length*(0.25 if phase<2 else 0.08)+side*sign_value*leg_length*0.18
+			var ground:Vector3=_rise_ground(plant)
+			if ground==Vector3.INF:ground=floor
+			goal=Vector3(plant.x,ground.y+maxf(0.04,float(r[tip].radius)),plant.z)
+			if phase==0:goal=pelvis-forward*leg_length*0.30+side*sign_value*leg_length*0.2
+			_arm_pose(out,f,upper,goal,forward+side*sign_value*0.15)
+		for k in range(upper,upper+3):weights[k]=0.95
+	# Retarget the four spine joints to the monster's own rest frame, with
+	# progressively less flexion as the chest comes over its planted feet.
+	var bend:float=0.28 if phase<2 else 0.16 if phase==2 else 0.04
+	var native_side:Vector3=_native_vec(side)
+	for k in [7,8,9,10,11,12]:
+		if rt.is_severed(id,k):continue
+		var parent:int=int(r[k].parent)
+		var relative:Quaternion=_rise_rest_q(r,parent).inverse()*_rise_rest_q(r,k)
+		var parent_q:Quaternion=host.recovery._q(out,parent)
+		var q:Quaternion=Quaternion(native_side,bend*0.25 if k<=10 else -bend*0.12)*parent_q*relative
+		_rise_write_rotation(out,k,q);weights[k]=0.82
+	if rt.stable_animator(id,out,weights)<0:
+		_rise_stop(id);return false
+	var mass:float=0.0
+	for k in range(21):
+		if not rt.is_severed(id,k):mass+=float(r[k].mass)
+	# A bounded equal/opposite shoulder couple rolls a grounded supine body.
+	if not supports.is_empty() and phase==0:
+		var roll_sign:float=1.0 if face.dot(side)>=0.0 else -1.0
+		var impulse:Vector3=Vector3.UP*roll_sign*mass*dt*1.8
+		rt.impulse(id,14,_p(f,14),impulse);rt.impulse(id,18,_p(f,18),-impulse)
+	# A physical support couple pitches the torso up; opposing impulses
+	# go through the body, never a transform or an unsupported airborne lift.
+	if not supports.is_empty() and phase>=1:
+		var desired:Vector3=(forward*0.75+Vector3.UP*(0.65 if phase==1 else 1.5)).normalized() if phase<3 else Vector3.UP
+		var correction:Vector3=(desired-body_up).limit_length(0.8)*mass*dt*2.6
+		rt.impulse(id,10,chest,correction);rt.impulse(id,0,pelvis,-correction)
+	if phase>=2 and (feet or hand_support):
+		var target_height:float=leg_length*(0.72 if phase==2 else 0.92)
+		var rise:float=clampf((target_height-hip_height)*7.0-velocity.y*1.8,0.0,5.5)*mass*dt
+		var planted:Array[int]=[]
+		for k in supports:
+			if k in [3,6,16,20,2,5]:planted.append(k)
+		if not planted.is_empty() and rise>0.0:
+			rt.impulse(id,0,pelvis,Vector3.UP*rise)
+			for k in planted:rt.impulse(id,k,_p(f,k),Vector3.DOWN*rise/float(planted.size()))
+	var stable:bool=body_up.y>0.83 and feet and hip_height>leg_length*0.65 and velocity.length()<0.85
+	state.stable=float(state.stable)+dt if stable else 0.0
+	if sandbox.brains.has(id):
+		sandbox.brains[id].state=["Rolling to front","Planting hands","Pushing up","Finding balance"][phase]
+		sandbox.brains[id].move=Vector2.ZERO;sandbox.brains[id].run=false
+	if float(state.stable)>0.20:
+		_rise_stop(id,0.5)
+		rt.task(id,"balance")
+		return true
+	return true
+
 func set_network(path:String)->void:
 	if path.is_empty() or not FileAccess.file_exists(path):host._set_status("No compatible walk.net at that path");return
 	# The native loader requires a real filesystem path, not a packed resource.

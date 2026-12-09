@@ -1177,7 +1177,7 @@ func _sync_native_network()->void:
 		# Repeated enable is avoided in the bridge: only change when required.
 		# PSAnimateStable treats the native network's external lock as a hard lock.
 		# Temporarily disable autonomous decisions instead, leaving physical reactions intact.
-		var manual_pose:bool=offboard_sandbox!=null and offboard_sandbox.physical_actor==id and offboard_sandbox.pose_applied
+		var manual_pose:bool=(offboard_sandbox!=null and offboard_sandbox.physical_actor==id and offboard_sandbox.pose_applied) or (sandbox!=null and sandbox.brain.custom_rise.has(id))
 		var actor_network:bool=enabled and not ((fighter_animation and foreign) or manual_pose)
 		var automatic:bool=actor_network and sdk_native_hazards and auto_hazard and bool(awareness_options.get("awareness",true))
 		runtime.native_hazard(id,int(automatic),int(hazard_brace and (extra_flags&128)!=0))
@@ -1265,7 +1265,7 @@ func _physics_process(delta:float) -> void:
 			for id in agents:
 				if sandbox!=null and (sandbox.brain.fatal_motion.has(id) or sandbox.brain.living.vehicles.owns(id) or sandbox.brain.living.motion.seated_actors.has(id) or sandbox.brain.living.motion.owns(id)):continue
 				if (injuries!=null and injuries.owns(id) and not recovery.shot_locked(id)) or _skate_owns(id) or _native_owns(id) or freefall_actors.has(id) or runtime.is_dead(id) or (sandbox!=null and (sandbox.brain.actions.has(id) or sandbox.brain.restrained.has(id) or sandbox.brain.player_aiming.has(id) or sandbox.brain.manual_active.has(id) or sandbox.brain.emotions.owns(id) or sandbox.player_tools.owns(id))):continue
-				if _awareness_busy(id):continue
+				if _awareness_busy(id) or (sandbox!=null and sandbox.brain.custom_rise.has(id)):continue
 				if offboard_sandbox!=null and offboard_sandbox.physical_actor==id and offboard_sandbox.pose_applied:continue
 				if not player_mode and recovery.active(id) and not recovery.rising(id) and (id!=selected or taxi_drive or free_move):recovery.cancel(id)
 				if not player_mode:recovery.action_tick(id,1.0/60.0)
