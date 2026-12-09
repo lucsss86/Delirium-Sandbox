@@ -1,3 +1,24 @@
-SHOWCASE balance frames=90 id=0 fred=true core=903
-SHOWCASE object-brace frames=90 id=0 fred=true core=903
-SHOWCASE shot frames=90 id=0 fred=true core=903
+RESULT balance frames=150 travel=0.46979609131813 body_contact=32 near=0 hands=19 min_up=0.97567999362946 drop=0.02418756484985 rise=0.02939891815186 rotation=0.0 land=-1 balance=-1 stable=0 shot=false hp=200.0
+CHECK balance push displacement true
+SUITE failures=0
+RESULT catch-fall frames=150 travel=1.24621629714966 body_contact=1201 near=0 hands=229 min_up=-0.14884655177593 drop=0.79132835566998 rise=0.02939891815186 rotation=0.0 land=-1 balance=-1 stable=0 shot=false hp=200.0
+CHECK catch fall hand contact true
+SUITE failures=0
+RESULT flip-landing frames=180 travel=1.27659034729004 body_contact=44 near=0 hands=24 min_up=-0.9939232468605 drop=0.29269516468048 rise=1.27655106782913 rotation=6.16056284493244 land=55 balance=57 stable=123 shot=false hp=200.0
+CHECK full flip and prompt landing recovery true
+SUITE failures=0
+RESULT floating-ball frames=300 travel=1.77781462669373 body_contact=881 near=793 hands=186 min_up=0.94088047742844 drop=0.01336538791656 rise=0.03865385055542 rotation=0.0 land=-1 balance=-1 stable=0 shot=false hp=200.0
+CHECK floating-ball object contact and displacement true
+SUITE failures=0
+RESULT heavy-push frames=150 travel=1.75114917755127 body_contact=1200 near=0 hands=149 min_up=-0.0866365134716 drop=0.78191365301609 rise=0.02939891815186 rotation=0.0 land=-1 balance=-1 stable=0 shot=false hp=200.0
+CHECK heavy-push push displacement true
+SUITE failures=0
+RESULT object-brace frames=150 travel=3.09482312202454 body_contact=394 near=385 hands=17 min_up=0.97519129514694 drop=0.03424769639969 rise=0.02939891815186 rotation=0.0 land=-1 balance=-1 stable=0 shot=false hp=200.0
+CHECK object-brace object contact and displacement true
+SUITE failures=0
+RESULT pistol frames=150 travel=0.68147921562195 body_contact=891 near=0 hands=189 min_up=0.78716903924942 drop=0.03665393590927 rise=0.02939891815186 rotation=0.0 land=-1 balance=-1 stable=0 shot=true hp=175.0
+CHECK pistol weapon ray and damage true
+SUITE failures=0
+RESULT stair-roll frames=210 travel=17.373384475708 body_contact=667 near=0 hands=153 min_up=-0.99594455957413 drop=10.7966429144144 rise=0.03268909454346 rotation=0.0 land=-1 balance=-1 stable=0 shot=false hp=200.0
+CHECK stairs descent/contact true
+SUITE failures=0

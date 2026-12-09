@@ -1,0 +1,3 @@
+RESULT catch-fall frames=150 travel=1.24621629714966 body_contact=1201 near=0 hands=229 min_up=-0.14884655177593 drop=0.79132835566998 rise=0.02939891815186 rotation=0.0 land=-1 balance=-1 stable=0 shot=false hp=200.0
+CHECK catch fall hand contact true
+SUITE failures=0

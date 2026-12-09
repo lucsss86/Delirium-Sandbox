@@ -1,0 +1,3 @@
+RESULT balance frames=150 travel=0.46979609131813 body_contact=32 near=0 hands=19 min_up=0.97567999362946 drop=0.02418756484985 rise=0.02939891815186 rotation=0.0 land=-1 balance=-1 stable=0 shot=false hp=200.0
+CHECK balance push displacement true
+SUITE failures=0

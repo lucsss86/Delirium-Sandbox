@@ -1,0 +1,3 @@
+RESULT flip-landing frames=180 travel=1.27659034729004 body_contact=44 near=0 hands=24 min_up=-0.9939232468605 drop=0.29269516468048 rise=1.27655106782913 rotation=6.16056284493244 land=55 balance=57 stable=123 shot=false hp=200.0
+CHECK full flip and prompt landing recovery true
+SUITE failures=0

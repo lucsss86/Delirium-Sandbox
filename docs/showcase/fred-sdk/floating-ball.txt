@@ -1,0 +1,3 @@
+RESULT floating-ball frames=300 travel=1.77781462669373 body_contact=881 near=793 hands=186 min_up=0.94088047742844 drop=0.01336538791656 rise=0.03865385055542 rotation=0.0 land=-1 balance=-1 stable=0 shot=false hp=200.0
+CHECK floating-ball object contact and displacement true
+SUITE failures=0
