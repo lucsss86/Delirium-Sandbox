@@ -1,0 +1,45 @@
+name: Synchronize verified Wilma wall and music update
+on:
+  push:
+    branches: [sync-wilma-wall-music-c8eef2cb]
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify exact transferred archive
+        run: |
+          set -euo pipefail
+          cat .sandbox-sync/*.part > /tmp/sandbox-update.zip
+          echo 'ae98f1ac224a047bbf55ab9c42d612df5b78609c4bd69d2dfdbb7019a9d90ec6  /tmp/sandbox-update.zip' | sha256sum -c -
+          unzip -tq /tmp/sandbox-update.zip
+      - name: Apply and validate the complete update together
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = 6a8a2c2269a2059d4417b9952736310ffdc7e44a
+          git worktree add --detach /tmp/sandbox-main origin/main
+          cd /tmp/sandbox-main
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile, subprocess
+          with zipfile.ZipFile('/tmp/sandbox-update.zip') as z:
+              for info in z.infolist():
+                  p = Path(info.filename)
+                  assert not p.is_absolute() and '..' not in p.parts and '.git' not in p.parts
+                  z.extract(info)
+                  subprocess.run(['git','add','-f','--',info.filename],check=True)
+          PY
+          python3 tools/check_native_abi.py
+          sha256sum -c tests/wilma_wall_music_results/runtime-sha256.txt
+          git diff --cached --stat
+          git diff --cached --check -- ':!*.log' ':!*.json' ':!*.import' ':!*.uid'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Sync Wilma rig, model selection, native wall brace and music settings update'
+          git push origin HEAD:refs/heads/main
