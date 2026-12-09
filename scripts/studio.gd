@@ -485,7 +485,7 @@ func _ready() -> void:
 	if skate!=null:skate.prepare_loading()
 	if parameter_picker.selected>=0: _choose_parameter(parameter_picker.selected)
 	_set_status("Open Delirium++ %s | ABI %s | %s | %s" % [runtime.core_version(),runtime.sdk_version(),_character_profile_status(),_number_profile_status()])
-	if bool(presentation_settings.values.playroom_look):presentation_settings.apply_graphics(self)
+	if presentation_settings.style_index()!=0:presentation_settings.apply_graphics(self)
 	print("Delirium startup: ready ",Time.get_ticks_msec()-startup_begin," ms")
 
 func _material(c: Color) -> StandardMaterial3D:
@@ -578,12 +578,9 @@ func _box_static(p:Vector3,size:Vector3,mat:Material,send_native:bool) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.material_override = mat
-	if send_native and mat is StandardMaterial3D and mat.albedo_color.is_equal_approx(Color(0.72,0.74,0.78)):
-		var palette:Array[Color]=[Color(0.62,0.73,0.82),Color(0.48,0.70,0.86),Color(0.77,0.80,0.84),Color(0.68,0.79,0.76),Color(0.81,0.75,0.64)]
-		var tint:StandardMaterial3D=mat.duplicate();tint.albedo_color=palette[posmod(roundi(p.x*3.0+p.z*2.0),palette.size())];tint.roughness=0.86;mi.material_override=tint
-		var neutral:StandardMaterial3D=mat.duplicate();neutral.albedo_color=Color(0.68,0.68,0.70);neutral.roughness=0.9;neutral.metallic_specular=0.5
-		mi.set_meta("playroom_block",neutral);mi.set_meta("sandbox_block",tint)
-		if presentation_settings!=null and bool(presentation_settings.values.playroom_look):mi.material_override=neutral
+	if send_native and mat is StandardMaterial3D and presentation_settings!=null and stage in presentation_settings.BASEPLATE_MAPS and mat!=floor_material:
+		var tint:StandardMaterial3D=mat.duplicate();tint.albedo_color=presentation_settings.baseplate_color(p,size);tint.roughness=0.88;mi.material_override=tint
+		mi.set_meta("baseplate_block",tint)
 	b.add_child(mi)
 	if send_native:
 		b.set_meta("half",size*0.5)
@@ -3025,10 +3022,6 @@ func _build_ui() -> void:
 	var look := _tab("Graphics / Camera")
 	_button(look,"Open full shader editor",_open_named.bind("Shader editor"))
 	_heading(look,"LIVE GRAPHICS / CAMERA")
-	playroom_graphics_toggle=_check(look,"Original 0.9.3 Playroom graphics",bool(presentation_settings.values.playroom_look),func(on):
-		presentation_settings.values.playroom_look=on
-		presentation_settings.apply_graphics(self)
-		presentation_settings.save())
 	_button(look,"Main menu settings",_open_main_menu)
 	_info(look,"Permanent graphics preferences are in Main menu > Settings. Live shader controls remain available here.")
 	_check(look,"Shadows",shadows,func(on):

@@ -89,7 +89,7 @@ func refresh()->void:
 	config.lighting(env,key,fill,floor_mat)
 	for node in parts:config.material(node.material_override)
 	blob.visible=bool(config.graphics_value("contact")) and bool(config.graphics_value("shadows"))
-	blob.material_override.albedo_color=Color(1,1,1,float(config.values.contact_opacity))
+	blob.material_override.albedo_color=Color(1,1,1,float(config.graphics_value("contact_opacity")))
 	var previous:bool=wave_enabled
 	wave_enabled=bool(config.values.homer_animation)
 	if wave_enabled and not previous:wave_pending=true

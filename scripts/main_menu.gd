@@ -38,6 +38,7 @@ var internet_filter:LineEdit
 var internet_stamp:=""
 var lan_launching:=false
 var settings_category_buttons:Dictionary={}
+var graphics_page:String="Quality"
 var settings_scroll:ScrollContainer
 var settings_rows:VBoxContainer
 var cards:Dictionary={}
@@ -68,7 +69,7 @@ func setup(studio,config)->void:
 	hero=Homer.new();hero_view.add_child(hero)
 	hero.setup(settings,host.menu_runtime,host.rig)
 	hero_image=TextureRect.new();hero_image.texture=hero_view.get_texture();hero_image.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;hero_image.stretch_mode=TextureRect.STRETCH_SCALE;root.add_child(hero_image);root.move_child(hero_image,1)
-	hero_image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);hero_image.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	hero_image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);hero_image.mouse_filter=Control.MOUSE_FILTER_IGNORE;settings.apply_filter(hero_image)
 	GlassUI.capture(root,hero_image)
 	var hit_zone:=Control.new();left.add_child(hit_zone);hit_zone.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);hit_zone.anchor_top=0.26;hit_zone.anchor_bottom=0.95;hit_zone.mouse_filter=Control.MOUSE_FILTER_STOP
 	hit_zone.mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND;hit_zone.gui_input.connect(_hero_input.bind(hit_zone));hero_image.resized.connect(_resize_homer)
@@ -137,12 +138,12 @@ func _maps()->void:
 	var new_card:=_button(grid,"＋\nNEW MAP",func():editor.open_map());new_card.custom_minimum_size=Vector2(90,120);new_card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	for i in range(names.size()):
 		var name:String=names[i];var card:=Button.new();card.custom_minimum_size=Vector2(90,120);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL;card.toggle_mode=true;card.focus_mode=Control.FOCUS_NONE;card.tooltip_text=name;grid.add_child(card)
-		var preview:=TextureRect.new();var preview_path:String="res://assets/ui/map_previews/26.png" if i==26 else "res://assets/ui/map_previews/%02d.svg"%i;preview.texture=load(preview_path) if ResourceLoader.exists(preview_path) else null;preview.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;preview.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;preview.mouse_filter=Control.MOUSE_FILTER_IGNORE;card.add_child(preview);preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);preview.offset_left=6;preview.offset_top=6;preview.offset_right=-6;preview.offset_bottom=-35
+		var preview:=TextureRect.new();var preview_path:String="res://assets/ui/map_previews/%02d.svg"%i if i<MAPS.size() else "";preview.texture=load(preview_path) if ResourceLoader.exists(preview_path) else null;preview.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;preview.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;preview.mouse_filter=Control.MOUSE_FILTER_IGNORE;card.add_child(preview);preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);preview.offset_left=6;preview.offset_top=6;preview.offset_right=-6;preview.offset_bottom=-35
 		var caption:=Label.new();caption.text=name.trim_prefix("Custom: ");caption.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;caption.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;caption.add_theme_font_size_override("font_size",14);caption.clip_text=true;caption.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;caption.mouse_filter=Control.MOUSE_FILTER_IGNORE;card.add_child(caption);caption.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE);caption.offset_top=-33;caption.offset_bottom=-4
 		var marker:=ColorRect.new();marker.color=ACCENT;marker.mouse_filter=Control.MOUSE_FILTER_IGNORE;card.add_child(marker);marker.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT);marker.offset_left=-30;marker.offset_top=-5;marker.offset_right=-5;marker.offset_bottom=-1;marker.name="SelectedMark"
 		cards[name]=card;card.pressed.connect(_select_map.bind(name))
 	selected_label=_label(content,"",16)
-	_label(content,"Construct shows an in-engine preview; other cards are schematic.",13)
+	
 	var actions:=HBoxContainer.new();content.add_child(actions)
 	launch_button=_button(actions,"PLAY",_launch);launch_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	_button(actions,"Edit map",func():
@@ -201,9 +202,15 @@ func _show_settings_category(group:String)->void:
 		settings_scroll.set_deferred("scroll_vertical",0)
 		return
 	_label(settings_rows,group,22)
+	if group=="Graphics":
+		var pages:=HBoxContainer.new();settings_rows.add_child(pages)
+		for page in ["Quality","Style"]:
+			var tab:=_button(pages,page,_graphics_page.bind(page));tab.toggle_mode=true;tab.set_pressed_no_signal(page==graphics_page);tab.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		if graphics_page=="Style":
+			_build_graphics_styles();settings_scroll.set_deferred("scroll_vertical",0);return
+		_label(settings_rows,"Basic lighting can be customized here. The Playroom presets supply their own lighting and shadow values; quality and performance controls remain available.",15)
 	for spec in settings.GROUPS[group]:
 		_setting(settings_rows,spec)
-	if group=="Graphics":_label(settings_rows,"Optional 0.9.3 atmosphere and lighting. Turn it off to restore your existing sandbox graphics. Mobile keeps a single shadow map.",15)
 	if group=="Reactions":
 		_label(settings_rows,"Enhanced awareness / recovery",21)
 		for key in host.awareness_options:
@@ -215,6 +222,17 @@ func _show_settings_category(group:String)->void:
 	if group=="Physics":
 		_label(settings_rows,"Native parameter inspectors and per-actor tuning remain available in the in-game Physics and Parameters tabs.",15)
 	settings_scroll.set_deferred("scroll_vertical",0)
+func _graphics_page(page:String)->void:
+	graphics_page=page;_show_settings_category("Graphics")
+func _choose_graphics_style(index:int)->void:
+	settings.select_style(index);settings.save();_apply_preferences();_show_settings_category("Graphics")
+func _build_graphics_styles()->void:
+	var descriptions=["Default sandbox lighting and customizable graphics.","Original 0.9.3 atmosphere, sun direction and lighting.","Soft cool-blue shadows, warm daylight, muted contrast and a lightweight color filter."]
+	for i in range(settings.STYLE_NAMES.size()):
+		var row:=_button(settings_rows,str(settings.STYLE_NAMES[i]),_choose_graphics_style.bind(i))
+		row.toggle_mode=true;row.set_pressed_no_signal(settings.style_index()==i)
+		_label(settings_rows,descriptions[i],14)
+	_label(settings_rows,"All white-preview baseplate maps share orange and gray geometry in every style. Detailed maps keep their authored materials.",14)
 func _setting(parent:Control,spec:Array)->void:
 	var key:String=spec[0];var val:Variant=settings.values.get(key,spec[2])
 	if key=="morpheme_mode":
@@ -243,7 +261,7 @@ func _native_flag(on:bool,index:int)->void:
 func _change(key:String,value:Variant)->void:
 	settings.values[key]=value;save_pending=true;save_clock=0.0;_apply_preferences()
 func _apply_preferences()->void:
-	settings.apply(host);hero.refresh();root.get_node("Background").color=settings.background();hero_view.msaa_3d=Viewport.MSAA_4X if bool(settings.graphics_value("msaa")) else Viewport.MSAA_DISABLED
+	settings.apply(host);hero.refresh();settings.apply_filter(hero_image);root.get_node("Background").color=settings.background();hero_view.msaa_3d=Viewport.MSAA_4X if bool(settings.graphics_value("msaa")) else Viewport.MSAA_DISABLED
 func _credits()->void:
 	var v:=_scroll(content);_label(v,"DELIRIUM SANDBOX",32);_label(v,"Original Delirium project — PVCPC\nIndependent Godot sandbox adaptation\nNative physics and animation research\nSkate 3 and GTA IV are separate original works. This project is not endorsed by their publishers.",19);_label(v,"Engine: Godot 4\nThird-party licenses and source notes are included in the project archive.",17)
 	if launched:_button(content,"Resume game",_resume)

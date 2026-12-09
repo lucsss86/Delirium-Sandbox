@@ -3,7 +3,7 @@ extends RefCounted
 const PATH="user://delirium-presentation.cfg"
 const GROUPS={
 	"Graphics": [
-		["ui_blur","Frosted UI background blur",true], ["playroom_look","Original 0.9.3 Playroom graphics",false],
+		["ui_blur","Frosted UI background blur",true],
 		["ambient","Ambient fill",0.46,0.0,1.0,0.01], ["sun","Key light intensity",0.77,0.0,2.0,0.01], ["fill","Fill light intensity",0.17,0.0,0.8,0.01], ["elevation","Sun elevation",48.0,15.0,80.0,1.0], ["azimuth","Sun azimuth",-38.0,-180.0,180.0,1.0],
 		["floor","Floor lightness",0.80,0.35,1.0,0.01], ["background","Background lightness",0.94,0.4,1.0,0.01], ["roughness","Body roughness",0.90,0.1,1.0,0.01], ["specular","Body specular",0.15,0.0,1.0,0.01],
 		["shadows","Projected shadows",true], ["contact","Contact shadows",true], ["shadow_blur","Shadow softness",1.8,0.0,5.0,0.1], ["shadow_bias","Shadow bias",0.045,0.0,0.2,0.005], ["normal_bias","Shadow normal bias",0.35,0.0,2.0,0.05], ["shadow_distance","Shadow distance",24.0,10.0,100.0,1.0], ["contact_opacity","Contact shadow opacity",0.88,0.0,1.0,0.01], ["contact_body","Body contact size",1.0,0.25,2.5,0.05], ["contact_foot","Foot contact size",1.0,0.25,2.5,0.05], ["contact_prop","Prop contact size",1.0,0.25,2.5,0.05], ["contact_fade","Contact height fade",1.0,0.1,2.0,0.05], ["contact_offset","Contact shadow offset",1.0,0.0,2.0,0.05], ["contact_height","Contact height range",1.0,0.25,2.0,0.05], ["grid","Floor grid",true],["clouds","Sky cloud coverage",0.55,0.0,1.0,0.01],["outdoor_sky","Blue gradient sky",true], ["fog","Distance fog",false], ["ssao","Screen-space ambient occlusion",true], ["msaa","4x MSAA",false], ["render_scale","3D resolution scale",1.0,0.6,1.0,0.05], ["fps","Frame limit",60.0,30.0,120.0,15.0], ["vsync","VSync",true]],
@@ -16,6 +16,10 @@ const GROUPS={
 	"General": [["menu_animation","Menu entrance animations",true],["homer_animation","Menu Homer wave",true]]}
 # Original Playroom 0.9.3 palette and sun; light energy is a Godot approximation.
 const PLAYROOM_DEFAULTS={"ambient":0.12,"sun":0.82,"fill":0.0,"elevation":59.0,"azimuth":56.3,"floor":0.59,"background":0.79,"roughness":0.60,"specular":0.50,"shadows":true,"contact":false,"ssao":false,"shadow_blur":1.0,"shadow_bias":0.12,"normal_bias":1.0,"shadow_distance":18.0,"grid":true,"outdoor_sky":true,"fog":false,"msaa":true}
+const STYLE_NAMES=["Basic","0.9.3 Playroom","Pastel Playroom"]
+const PASTEL_DEFAULTS={"ambient":0.38,"sun":0.82,"fill":0.10,"elevation":53.0,"azimuth":-38.0,"floor":0.82,"background":0.92,"roughness":0.88,"specular":0.14,"shadows":true,"contact":true,"ssao":false,"shadow_blur":1.25,"shadow_bias":0.065,"normal_bias":0.55,"shadow_distance":24.0,"contact_opacity":0.36,"contact_body":0.80,"contact_foot":0.80,"contact_prop":0.85,"grid":true,"clouds":0.0,"outdoor_sky":true,"fog":false,"msaa":true}
+const BASEPLATE_MAPS=["Room","Empty","Showcase plaza","Industrial yard","Tower and stairs","Large city block","Training campus","Metro district XL","Freight terminal XL","Adventure campus XL","Stairs","High ledge","Low wall","Railing","Street","Wall","Ledge","Obstacle course","Ramp","Delirium Skate District","Skate park geometry","Sky towers XL","Mega ramps XL","Ramp complex XL"]
+const BLOCK_PALETTE=[Color("#db8849"),Color("#efb47f"),Color("#a95b32"),Color("#a9a9aa"),Color("#74777b"),Color("#d8d8da")]
 var values:Dictionary={}
 var awareness_defaults:Dictionary={}
 var mobile_profile:bool=OS.has_feature("mobile")
@@ -27,6 +31,8 @@ func _init(use_mobile:bool=OS.has_feature("mobile"))->void:
 		for key in values:
 			var v:Variant=cfg.get_value("preferences",key,values[key])
 			if typeof(v)==typeof(values[key]) or (v is float and values[key] is int):values[key]=v
+		values.graphics_style=clampi(int(cfg.get_value("preferences","graphics_style",1 if bool(cfg.get_value("preferences","playroom_look",false)) else 0)),0,2)
+		values.playroom_look=int(values.graphics_style)==1
 		# Migrate only prior defaults, retaining intentional custom graphics settings.
 		if int(cfg.get_value("meta","outdoor_revision",0))<1:
 			for k in {"ambient":[0.48,0.57],"sun":[0.86,0.98],"floor":[0.84,0.91],"grid":[false,true]}:
@@ -54,11 +60,35 @@ func _init(use_mobile:bool=OS.has_feature("mobile"))->void:
 			for k in {"ambient":[0.46,0.36],"sun":[0.77,0.60],"fill":[0.17,0.14],"shadow_bias":[0.045,0.09],"normal_bias":[0.35,0.65]}:
 				var pair:Array={"ambient":[0.46,0.36],"sun":[0.77,0.60],"fill":[0.17,0.14],"shadow_bias":[0.045,0.09],"normal_bias":[0.35,0.65]}[k]
 				if is_equal_approx(float(values[k]),float(pair[0])):values[k]=pair[1]
+func style_index()->int:return clampi(int(values.get("graphics_style",0)),0,2)
+func select_style(index:int)->void:
+	values.graphics_style=clampi(index,0,2);values.playroom_look=style_index()==1
 func graphics_value(key:String)->Variant:
-	if bool(values.get("playroom_look",false)) and PLAYROOM_DEFAULTS.has(key):
+	if key=="playroom_look":return style_index()==1
+	var preset:Dictionary=PLAYROOM_DEFAULTS if style_index()==1 else PASTEL_DEFAULTS if style_index()==2 else {}
+	if preset.has(key):
 		if mobile_profile and key=="msaa":return false
-		return PLAYROOM_DEFAULTS[key]
+		if mobile_profile and style_index()==2 and key=="shadow_distance":return 16.0
+		return preset[key]
 	return values.get(key)
+func baseplate_color(p:Vector3,size:Vector3)->Color:
+	# Stairs/platforms use neutral shades; rails and barriers use warm accents.
+	var thin:bool=minf(size.x,size.z)<0.55
+	var low:bool=size.y<0.50
+	var slender:bool=maxf(size.x,size.z)<1.0
+	if thin and not slender and size.y>0.50:return BLOCK_PALETTE[0 if size.y<1.5 else 1]
+	if slender and size.y>0.9:return BLOCK_PALETTE[2]
+	if low:return BLOCK_PALETTE[5]
+	if size.y>3.0:return BLOCK_PALETTE[4 if posmod(roundi(p.x/10.0+p.z/10.0),3)==0 else 3]
+	if size.x<2.8 and size.z<2.8:return BLOCK_PALETTE[posmod(roundi(p.x+p.z),3)]
+	return BLOCK_PALETTE[3]
+func apply_filter(image:TextureRect)->void:
+	if not is_instance_valid(image):return
+	if style_index()!=2:
+		if image.material is ShaderMaterial and image.material.shader==preload("res://assets/showcase/pastel_filter.gdshader"):image.material=null
+		return
+	if not image.material is ShaderMaterial or image.material.shader!=preload("res://assets/showcase/pastel_filter.gdshader"):
+		var shader_mat:=ShaderMaterial.new();shader_mat.shader=preload("res://assets/showcase/pastel_filter.gdshader");image.material=shader_mat
 func load_awareness(defaults:Dictionary)->void:
 	awareness_defaults=defaults.duplicate(true)
 	var cfg:=ConfigFile.new();cfg.load(PATH)
@@ -69,7 +99,7 @@ func load_awareness(defaults:Dictionary)->void:
 			var old:Dictionary={"prediction":0.75,"brace_range":0.65,"protect_speed":1.2,"arm_release_time":0.26}
 			if old.has(key) and is_equal_approx(float(values[name]),float(old[key])):values[name]=awareness_defaults[key]
 func reset()->void:
-	values={"map":"Room","mode":0}
+	values={"map":"Room","mode":0,"graphics_style":0,"playroom_look":false}
 	for key in awareness_defaults:values["awareness_"+key]=awareness_defaults[key]
 	for group in GROUPS:
 		for row in GROUPS[group]:values[row[0]]=row[2]
@@ -91,7 +121,8 @@ func material(mat:StandardMaterial3D)->void:
 	mat.roughness=float(graphics_value("roughness"));mat.metallic=0.0;mat.metallic_specular=float(graphics_value("specular"))
 func lighting(env:Environment,key:DirectionalLight3D,fill:DirectionalLight3D,floor_mat:StandardMaterial3D)->void:
 	env.background_color=background()
-	var playroom:bool=bool(graphics_value("playroom_look"))
+	var playroom:bool=style_index()==1
+	var pastel:bool=style_index()==2
 	if bool(graphics_value("outdoor_sky")) and playroom:
 		if env.sky==null or not env.sky.sky_material is ShaderMaterial or env.sky.sky_material.shader!=preload("res://assets/showcase/playroom_sky.gdshader"):
 			var physical:=ShaderMaterial.new();physical.shader=preload("res://assets/showcase/playroom_sky.gdshader")
@@ -102,41 +133,45 @@ func lighting(env:Environment,key:DirectionalLight3D,fill:DirectionalLight3D,flo
 			var sky:=Sky.new();var new_material:=ShaderMaterial.new();new_material.shader=preload("res://assets/showcase/outdoor_sky.gdshader");sky.sky_material=new_material;env.sky=sky
 		var sky_mat:ShaderMaterial=env.sky.sky_material
 		sky_mat.set_shader_parameter("clouds",float(graphics_value("clouds")));var tone:float=float(graphics_value("background"))/0.94
-		sky_mat.set_shader_parameter("horizon",Color(0.81*tone,0.88*tone,0.93*tone,1.0))
+		sky_mat.set_shader_parameter("horizon",Color("#dce8f7") if pastel else Color(0.81*tone,0.88*tone,0.93*tone,1.0))
+		sky_mat.set_shader_parameter("zenith",Color("#87acd6") if pastel else Color(0.47,0.68,0.85,1.0))
 		env.background_mode=Environment.BG_SKY
 	else:env.background_mode=Environment.BG_COLOR
-	env.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;env.ambient_light_color=Color(0.85,0.90,1.0) if playroom else Color(0.90,0.94,1.0);env.ambient_light_energy=float(graphics_value("ambient"))
-	env.ambient_light_sky_contribution=0.0 if playroom else 1.0
+	env.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;env.ambient_light_color=Color("#9db7e7") if pastel else Color(0.85,0.90,1.0) if playroom else Color(0.90,0.94,1.0);env.ambient_light_energy=float(graphics_value("ambient"))
+	env.ambient_light_sky_contribution=0.0 if playroom or pastel else 1.0
 	env.fog_enabled=bool(graphics_value("fog"));env.fog_light_color=background();env.fog_density=0.008
 	env.ssao_enabled=bool(graphics_value("ssao")) and RenderingServer.get_current_rendering_method()=="forward_plus"
 	env.ssao_radius=0.40;env.ssao_intensity=0.85
-	key.rotation_degrees=Vector3(-float(graphics_value("elevation")),float(graphics_value("azimuth")),0);key.light_color=Color.WHITE if playroom else Color(1.0,0.98,0.96);key.light_energy=float(graphics_value("sun"))
+	key.rotation_degrees=Vector3(-float(graphics_value("elevation")),float(graphics_value("azimuth")),0);key.light_color=Color("#fff3e8") if pastel else Color.WHITE if playroom else Color(1.0,0.98,0.96);key.light_energy=float(graphics_value("sun"))
 	key.shadow_enabled=bool(graphics_value("shadows"));key.shadow_blur=float(graphics_value("shadow_blur"));key.shadow_bias=float(graphics_value("shadow_bias"));key.shadow_normal_bias=float(graphics_value("normal_bias"));key.directional_shadow_max_distance=float(graphics_value("shadow_distance"))
 	# A single stable shadow projection removes cascade seams and a second
 	# shadow draw pass. Keep the range slider for larger custom maps.
-	key.shadow_opacity=1.0
+	key.shadow_opacity=0.78 if pastel else 1.0
 	key.light_angular_distance=0.0
 	key.directional_shadow_mode=DirectionalLight3D.SHADOW_ORTHOGONAL
 	key.directional_shadow_fade_start=0.85
 	fill.rotation_degrees=Vector3(-25,135,0);fill.light_color=Color(0.82,0.90,1.0);fill.light_energy=float(graphics_value("fill"))
 	floor_mat.albedo_color=floor_color();floor_mat.roughness=1.0 if playroom else 0.98;floor_mat.metallic_specular=0.5 if playroom else 0.08
 func style_world(host)->void:
-	var playroom:bool=bool(graphics_value("playroom_look"))
+	var playroom:bool=style_index()==1
+	var pastel:bool=style_index()==2
 	if is_instance_valid(host.grid_visual):
 		var grid:ShaderMaterial=host.grid_visual.material_override
-		grid.set_shader_parameter("spacing",0.5 if playroom else 1.0)
+		grid.set_shader_parameter("spacing",0.5 if playroom or pastel else 1.0)
 		grid.set_shader_parameter("half_extent",10.0 if playroom else 50.0)
-		grid.set_shader_parameter("line_color",Color(0.35,0.36,0.40,0.35) if playroom else Color(0.52,0.56,0.60,0.65))
+		grid.set_shader_parameter("line_color",Color(0.45,0.47,0.52,0.26) if pastel else Color(0.35,0.36,0.40,0.35) if playroom else Color(0.52,0.56,0.60,0.65))
 	for entry in host.static_boxes:
 		var node:Node3D=entry["node"]
 		if not is_instance_valid(node) or node.get_child_count()<2:continue
 		var mesh:=node.get_child(1) as MeshInstance3D
 		if mesh!=null and mesh.has_meta("playroom_block"):
 			mesh.material_override=mesh.get_meta("playroom_block" if playroom else "sandbox_block")
+		if mesh!=null and mesh.has_meta("baseplate_block"):mesh.material_override=mesh.get_meta("baseplate_block")
 func apply_graphics(host)->void:
 	GlassUI.set_blur_enabled(bool(graphics_value("ui_blur")))
 	lighting(host.environment,host.key_light,host.fill_light,host.floor_material)
 	style_world(host)
+	apply_filter(host.render_image)
 	material(host.material_body)
 	host.body_shader_overrides["roughness"]=float(graphics_value("roughness"));host.body_shader_overrides["metallic_specular"]=float(graphics_value("specular"))
 	for id in host.agents:host._apply_body_palette(id)
@@ -145,7 +180,7 @@ func apply_graphics(host)->void:
 	host.contact_shadow_fade=float(graphics_value("contact_fade"));host.contact_shadow_offset=float(graphics_value("contact_offset"));host.contact_shadow_height=float(graphics_value("contact_height"))
 	host.show_grid=bool(graphics_value("grid"));host.grid_visual.visible=host.show_grid and host.stage not in ["Living City XXL","Radical Skate Park XL","Construct Complex XL"];host._refresh_contact_tuning();host._set_screen_ao(bool(graphics_value("ssao")),mobile_profile)
 	host.render_scale=float(graphics_value("render_scale"));host.render_view.msaa_3d=Viewport.MSAA_4X if bool(graphics_value("msaa")) else Viewport.MSAA_DISABLED;host._resize_render()
-	if is_instance_valid(host.playroom_graphics_toggle):host.playroom_graphics_toggle.set_pressed_no_signal(bool(values.playroom_look))
+
 func apply(host)->void:
 	apply_graphics(host)
 	Engine.max_fps=int(values.fps);DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if bool(values.vsync) else DisplayServer.VSYNC_DISABLED)
