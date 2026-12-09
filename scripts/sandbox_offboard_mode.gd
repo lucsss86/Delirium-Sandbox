@@ -133,12 +133,13 @@ func _shot_control(id:int,move:Vector2,dt:float)->void:
 	fire_delay=maxf(0.0,fire_delay-dt)
 	if brain.player_fire_pending and fire_delay<=0.0:
 		var gun:RigidBody3D=host.agents[id].get("held_weapon_visual")
-		if is_instance_valid(gun) and gun.has_meta("physical_grip"):
-			var muzzle:Vector3=gun.to_global(Vector3(0,0,-host.sandbox.weapon_muzzle_distance(host.weapon_idx)))
-			var aim_error:float=(-gun.global_basis.z).angle_to((at-muzzle).normalized())
+		if is_instance_valid(gun) and gun.has_meta("held_grip"):
+			var grip:Transform3D=Melee.grip_target(host,id,gun,20,f)
+			var muzzle:Vector3=grip*Vector3(0,0,-host.sandbox.weapon_muzzle_distance(host.weapon_idx))
+			var aim_error:float=(-grip.basis.z).angle_to((at-muzzle).normalized())
 			if aim_error>0.22 and brain.time<brain.player_fire_deadline:return
-			brain._shoot_ray(id,host.weapon_idx,f)
-			reaction_shots+=1;brain.player_fire_pending=false;brain.player_fire_at=Vector3.INF;fire_delay=host.sandbox.weapon_interval(host.weapon_idx)
+		brain._shoot_ray(id,host.weapon_idx,f)
+		reaction_shots+=1;brain.player_fire_pending=false;brain.player_fire_at=Vector3.INF;fire_delay=host.sandbox.weapon_interval(host.weapon_idx)
 func _dolphin_reference(p:PackedFloat32Array,id:int)->PackedFloat32Array:
 	var r:Array=host.agents[id].rig
 	# Build from the calibrated rest skeleton. Relative body axis is nose-to-toes;
@@ -521,19 +522,23 @@ func melee_pose_tick(f:PackedFloat32Array,dt:float,allowed:bool)->PackedFloat32A
 	var body:RigidBody3D=Melee.weapon_body(host,actor,20)
 	if not is_instance_valid(body):melee_action.clear();melee_queued=false;return f
 	var profile:Dictionary=Melee.PROFILES[role];var dir:Vector3=punch_view();dir.y=0.0;dir=dir.normalized()
+	var actual:PackedFloat32Array=host.runtime.part_frames(actor)
+	if actual.size()!=147:actual=f
 	var side:Vector3=dir.cross(Vector3.UP);var r:Array=host.agents[actor].rig
 	if melee_action.is_empty() and melee_queued:
 		var move:String=sandbox.melee_move(role,sandbox.fighter_attack_count);sandbox.fighter_attack_count+=1
 		melee_queued=false;brain.spend_strike(actor,9.0)
-		melee_action={"move":move,"t":0.0,"duration":float(profile.duration)/brain.strike_pace(actor),"hit":false,"previous":Melee.strike_segment(brain,actor,f,20,float(profile.length))}
+		melee_action={"move":move,"t":0.0,"duration":float(profile.duration)*0.78/brain.strike_pace(actor),"hit":false,"previous":Melee.strike_segment(brain,actor,actual,20,float(profile.length))}
 	var goal:Vector3=brain._p(f,18)+dir*0.27+side*0.06-Vector3.UP*0.16
 	var blade:Vector3=(dir+Vector3.UP*0.55).normalized();var out:PackedFloat32Array=f
 	if not melee_action.is_empty():
 		melee_action.t=float(melee_action.t)+dt
 		var phase:float=clampf(float(melee_action.t)/float(melee_action.duration),0.0,1.0)
-		var move:String=melee_action.move;var drive:float=smoothstep(0.22,0.62,phase);var weight:float=smoothstep(0.0,0.18,phase)*(1.0-smoothstep(0.74,1.0,phase))
-		var twist:float=lerpf(-0.30,0.32,drive)*weight*(-1.0 if move=="reverse slash" else 1.0)
-		out=subtree(out,7,Quaternion(Vector3(0,0,1),twist),r)
+		var move:String=melee_action.move;var drive:float=smoothstep(0.20,0.54,phase);var weight:float=smoothstep(0.0,0.16,phase)*(1.0-smoothstep(0.68,1.0,phase))
+		var twist:float=lerpf(-0.52,0.72,drive)*weight*(-1.0 if move=="reverse slash" else 1.0)
+		var lean:float=lerpf(-0.20,0.30,drive)*weight if move in ["overhead","thrust"] else 0.12*weight
+		for spine in [7,8,9,10]:
+			out=subtree(out,spine,Quaternion(native(side),lean*0.25)*Quaternion(Vector3.BACK,twist*0.25),r)
 		var shoulder:Vector3=brain._p(out,18);var attack:Vector3
 		match move:
 			"thrust":attack=shoulder+dir*lerpf(0.10,0.58,drive)-Vector3.UP*0.12;blade=dir
@@ -542,15 +547,19 @@ func melee_pose_tick(f:PackedFloat32Array,dt:float,allowed:bool)->PackedFloat32A
 			"low slash":attack=shoulder+side*lerpf(0.4,-0.3,drive)+dir*0.38-Vector3.UP*0.30;blade=(side.lerp(-side,drive)+dir*0.7).normalized()
 			_:attack=shoulder+side*lerpf(0.45,-0.35,drive)+dir*(0.23+0.25*sin(drive*PI));blade=(side.lerp(-side,drive)+dir*0.7).normalized()
 		goal=goal.lerp(attack,weight)
-		var seg:PackedVector3Array=Melee.strike_segment(brain,actor,f,20,float(profile.length))
+		var seg:PackedVector3Array=Melee.strike_segment(brain,actor,actual,20,float(profile.length))
 		if phase>0.20 and phase<0.91 and not bool(melee_action.hit):_melee_sweep(body,seg,melee_action.previous,profile,role,move,dt)
 		melee_action.previous=seg
 		if phase>=1.0:melee_action.clear()
 	out=arm(out,18,goal,side-Vector3.UP);Melee.align_hand(brain,out,20,blade)
-	if role in ["Axe","Bat","Katana","Berserk","Lancer"] and not host.runtime.is_severed(actor,16):
-		out=arm(out,14,brain._p(out,20)-blade*0.12,-side-Vector3.UP)
+	if not host.runtime.is_severed(actor,16):
+		if role in ["Axe","Bat","Katana","Berserk","Lancer"]:
+			out=arm(out,14,brain._p(out,20)+blade.normalized()*(0.30 if role=="Lancer" else -0.12),-side-Vector3.UP)
+		else:
+			var support:Vector3=brain._guard_target(out,dir,side,-1.0)
+			out=arm(out,14,support,-side-Vector3.UP)
 	return out
-func _melee_sweep(body:RigidBody3D,seg:PackedVector3Array,previous:PackedVector3Array,profile:Dictionary,role:String,move:String,dt:float)->void:
+func _melee_sweep(_body:RigidBody3D,seg:PackedVector3Array,previous:PackedVector3Array,profile:Dictionary,role:String,move:String,dt:float)->void:
 	if seg.size()!=2 or previous.size()!=2:return
 	var candidates:Array=[]
 	for id in host.agents:
@@ -574,17 +583,17 @@ func _melee_sweep(body:RigidBody3D,seg:PackedVector3Array,previous:PackedVector3
 			var at:=Vector3(hit[1],hit[2],hit[3]);var dist:float=a.distance_to(at)
 			if dist<best:best=dist;victim=id;spider_id=-1;part=int(hit[0]);point=at
 	if victim<0 and spider_id<0:return
-	var velocity:Vector3=body.linear_velocity+body.angular_velocity.cross(point-body.global_position)
+	var fraction:float=clampf((point-seg[0]).dot(seg[1]-seg[0])/maxf((seg[1]-seg[0]).length_squared(),0.00001),0.0,1.0)
+	var velocity:Vector3=(seg[0].lerp(seg[1],fraction)-previous[0].lerp(previous[1],fraction))/maxf(dt,0.001)
 	if velocity.length()<0.35:return
 	melee_action.hit=true
 	var impulse:Vector3=velocity.normalized()*clampf(velocity.length()*4.5*float(profile.power),5.0,65.0)
 	if spider_id>=0:
-		host.monsters.damage(spider_id,float(profile.damage),impulse);body.apply_impulse(-impulse.limit_length(8.0)*.25,point-body.global_position);return
+		host.monsters.damage(spider_id,float(profile.damage),impulse);return
 	var direction:Vector3=(seg[1]-seg[0]).normalized();var along:float=(point-seg[0]).dot(direction)
 	var sharp:bool=role!="Bat" and along>float({"Lancer":1.27,"Axe":0.58,"Berserk":0.58,"Knife":0.05,"Ninja":0.08}.get(role,0.10))
 	if sharp:host.sandbox.brain.blade_contact(victim,part,point,impulse,velocity.length(),float(profile.damage),actor,move,direction)
 	else:host.sandbox.brain._melee_contact(victim,part,point,impulse,velocity.length(),float(profile.damage),actor,float(profile.power))
-	body.apply_impulse(-impulse.limit_length(8.0)*0.25,point-body.global_position)
 func request_strike()->void:
 	if not owned or host.sandbox.equipped!="Fists" or core.mode not in ["Stand","Walk","Run","Sprint","Land"]:return
 	# Queue the next GTA IV punch without resetting the moving lower-body controller.

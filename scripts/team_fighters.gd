@@ -72,27 +72,15 @@ static func decorate(host,id:int,role:String)->void:
 		var f:PackedFloat32Array=host.runtime.part_frames(id)
 		if f.size()==147:activate_grip(host,id,body,16 if key=="team_weapon_left" else 20,f)
 
-# The weapon is a Godot rigid body; native Homers retain their Rust physics.
-# A bounded compliant grip connects the two engines without moving either body by teleport.
+# Held weapons are collisionless, hand-following bodies. Physics resumes only on drop.
 static func activate_grip(host,id:int,body:RigidBody3D,hand:int,f:PackedFloat32Array)->void:
+	clear_attachment(body)
 	body.top_level=true
-	body.global_transform=grip_target(host,id,body,hand,f)
-	body.collision_layer=8;body.collision_mask=9
-	body.freeze=false;body.sleeping=false;body.can_sleep=false;body.continuous_cd=true
-	body.linear_damp=0.1;body.angular_damp=0.3
-	body.set_meta("physical_grip",true);body.set_meta("grip_owner",id)
-	body.set_meta("grip_error",0.0)
+	body.freeze=true;body.freeze_mode=RigidBody3D.FREEZE_MODE_KINEMATIC
+	body.collision_layer=0;body.collision_mask=0
 	body.linear_velocity=Vector3.ZERO;body.angular_velocity=Vector3.ZERO
-	# Native hands are not Godot physics bodies. A collisionless palm proxy gives
-	# the real dynamic weapon a pin constraint; angular drive preserves grip roll.
-	var anchor:=AnimatableBody3D.new();anchor.name="WeaponPalm";anchor.collision_layer=0;anchor.collision_mask=0;anchor.sync_to_physics=false
-	host.add_child(anchor);anchor.global_position=host.sandbox.brain._p(f,hand)
-	var pin:=PinJoint3D.new();host.add_child(pin);pin.global_position=anchor.global_position
-	pin.node_a=pin.get_path_to(anchor);pin.node_b=pin.get_path_to(body)
-	body.set_meta("palm_anchor",anchor);body.set_meta("palm_joint",pin)
-	body.tree_exiting.connect(func():
-		if is_instance_valid(pin):pin.queue_free()
-		if is_instance_valid(anchor):anchor.queue_free(),CONNECT_ONE_SHOT)
+	body.set_meta("held_grip",true);body.set_meta("grip_owner",id)
+	body.global_transform=grip_target(host,id,body,hand,f)
 
 static func clear_attachment(body:RigidBody3D)->void:
 	for key in ["palm_joint","palm_anchor"]:
@@ -107,7 +95,7 @@ static func grip_target(host,id:int,body:RigidBody3D,hand:int,f:PackedFloat32Arr
 	var at:Vector3=brain._p(f,hand)
 	if body.has_meta("weapon_index"):
 		var dir:Vector3=(at-brain._p(f,hand-1)).normalized()
-		# Aim the actual constrained firearm, not a redirected bullet ray.
+		# Use the same direct hand attachment transform for the model and muzzle.
 		var desired:Vector3=Vector3.ZERO
 		var aim_point:=Vector3.INF
 		var off=host.offboard_sandbox
@@ -125,9 +113,7 @@ static func grip_target(host,id:int,body:RigidBody3D,hand:int,f:PackedFloat32Arr
 				if aim.is_finite():aim_point=aim;desired=(aim-at).normalized()
 		var name:String=str(host.runtime.weapon_name(int(body.get_meta("weapon_index"))))
 		if desired.length_squared()>.01:
-			# Correct the weapon's orientation at the real wrist joint, including
-			# the offset between the grip and the barrel. The shot itself is never
-			# redirected. Native reactions still use the unassisted physical pose.
+			# Correct grip-to-muzzle parallax without a dynamic constraint.
 			var angle:float=dir.angle_to(desired) if dir.length_squared()>.01 else 0.0
 			if angle<1.55:
 				dir=desired
@@ -145,51 +131,23 @@ static func grip_target(host,id:int,body:RigidBody3D,hand:int,f:PackedFloat32Arr
 	var side:=Vector3(raw.x,raw.z,-raw.y)
 	side=(side-d*side.dot(d)).normalized()
 	if side.length_squared()<0.01:side=d.cross(Vector3.UP if absf(d.y)<0.95 else Vector3.RIGHT).normalized()
-	return Transform3D(Basis(side,(-d).cross(side).normalized(),-d),at)
+	var basis:=Basis(side,(-d).cross(side).normalized(),-d)
+	# Model-local handle centers: anchor the handle, not the weapon mesh origin.
+	var role:String=str(body.get_meta("fighter_role",""))
+	var handle_z:float=float({"Lancer":0.0,"Swordsman":0.04,"Knife":0.04,"Katana":0.03,"Bat":0.01,"Berserk":0.075,"Axe":0.075,"Ninja":0.025}.get(role,0.0))
+	return Transform3D(basis,at-basis*Vector3(0,0,handle_z))
 
-static func grip_step(host,id:int,body:RigidBody3D,hand:int,f:PackedFloat32Array,motion:PackedFloat32Array,dt:float)->bool:
-	if not is_instance_valid(body) or not body.has_meta("physical_grip"):return false
+static func grip_step(host,id:int,body:RigidBody3D,hand:int,f:PackedFloat32Array,_motion:PackedFloat32Array,_dt:float)->bool:
+	if not is_instance_valid(body) or not body.has_meta("held_grip"):return false
 	if host.runtime.is_severed(id,hand) or (host.injuries!=null and not host.injuries.usable(id,hand)):
 		host.sandbox.release_weapon(id,body,hand);return false
-	var target:=grip_target(host,id,body,hand,f)
-	var anchor:Variant=body.get_meta("palm_anchor",null)
-	if is_instance_valid(anchor):anchor.global_position=host.sandbox.brain._p(f,hand)
-	var error:Vector3=target.origin-body.global_position
-	var velocity:=Vector3.ZERO;var spin:=Vector3.ZERO
-	if motion.size()==126:
-		velocity=Vector3(motion[hand*6],motion[hand*6+2],-motion[hand*6+1]).limit_length(25.0)
-		spin=Vector3(motion[hand*6+3],motion[hand*6+5],-motion[hand*6+4])
-	var mass:float=body.mass
-	var force:Vector3=(error*720.0+(velocity-body.linear_velocity)*45.0+Vector3.UP*9.8)*mass
-	force=force.limit_length(mass*140.0)
-	body.apply_central_force(force)
-	var dq:Quaternion=(target.basis.get_rotation_quaternion()*body.global_basis.get_rotation_quaternion().inverse()).normalized()
-	if dq.w<0.0:dq=-dq
-	var rot:=Vector3.ZERO
-	if absf(dq.w)<0.99999:rot=dq.get_axis()*dq.get_angle()
-	# Thin weapons have very little axial inertia. Scalar torque amplifies axial
-	# spin by thousands; use the actual world-space inertia tensor instead.
-	var inverse:Basis=body.get_inverse_inertia_tensor()
-	if absf(inverse.determinant())>0.000001:
-		var gun:=body.has_meta("weapon_index")
-		var acceleration:Vector3=(rot*(620.0 if gun else 340.0)+((Vector3.ZERO if gun else spin.limit_length(12.0))-body.angular_velocity)*(45.0 if gun else 29.0)).limit_length(650.0 if gun else 400.0)
-		body.apply_torque((inverse.inverse()*acceleration).limit_length(mass*70.0))
-	# Feedback is bounded and only transmitted for meaningful grip strain. Ordinary
-	# gravity compensation is not injected as a repeated native impact event.
-	var reaction:Vector3=-(force-Vector3.UP*9.8*mass)*dt
-	if error.length()>0.065 and reaction.length()>0.08:
-		host.runtime.impulse(id,hand,host.sandbox.brain._p(f,hand),reaction.limit_length(0.18))
-	var age:float=float(body.get_meta("grip_error",0.0))
-	age=age+dt if error.length()>0.65 else maxf(0.0,age-dt*3.0)
-	body.set_meta("grip_error",age)
-	if age>0.30:
-		host.sandbox.release_weapon(id,body,hand);return false
+	body.global_transform=grip_target(host,id,body,hand,f)
 	return true
 
 static func weapon_body(host,id:int,hand:int)->RigidBody3D:
 	if not host.agents.has(id):return null
 	var body:RigidBody3D=host.agents[id].get("team_weapon_left" if hand==16 else "team_weapon")
-	return body if is_instance_valid(body) and body.has_meta("physical_grip") else null
+	return body if is_instance_valid(body) and body.has_meta("held_grip") else null
 
 static func strike_segment(brain,id:int,f:PackedFloat32Array,hand:int,length:float)->PackedVector3Array:
 	var palm:Vector3=brain._p(f,hand)
@@ -197,7 +155,8 @@ static func strike_segment(brain,id:int,f:PackedFloat32Array,hand:int,length:flo
 	if is_instance_valid(body):
 		# Actual blade, not a synthetic extension of the palm. Polearm shaft starts at the grip.
 		var tip:float={"Lancer":1.565,"Swordsman":0.78,"Berserk":0.88,"Ninja":0.45}.get(str(body.get_meta("fighter_role")),length)
-		return PackedVector3Array([body.global_position,body.to_global(Vector3(0,0,-tip))])
+		var held:Transform3D=grip_target(brain.host,id,body,hand,f)
+		return PackedVector3Array([held.origin,held*Vector3(0,0,-tip)])
 	return PackedVector3Array([palm,palm+hand_direction(brain,f,hand)*length])
 
 static func ready_pose(brain,id:int,role:String,f:PackedFloat32Array)->void:
@@ -227,21 +186,28 @@ static func hand_direction(brain,f:PackedFloat32Array,hand:int)->Vector3:
 	# Align weapon with the actual local hand axis rather than the enemy direction.
 	var v:Vector3=brain.host.recovery._q(f,hand)*Vector3.BACK
 	return Vector3(v.x,v.z,-v.y).normalized()
-static func visual(_host,_id:int)->void:
-	# Physical grip drives the body during simulation, never during rendering.
-	pass
+static func visual(host,id:int)->void:
+	if not host.agents.has(id):return
+	var a:Dictionary=host.agents[id]
+	if not a.has("team_weapon") and not a.has("team_weapon_left") and not a.has("held_weapon_visual"):return
+	var f:PackedFloat32Array=host.runtime.part_frames(id)
+	if f.size()!=147:return
+	for key in ["team_weapon","team_weapon_left","held_weapon_visual"]:
+		var body:RigidBody3D=a.get(key)
+		if is_instance_valid(body) and body.has_meta("held_grip"):
+			body.global_transform=grip_target(host,id,body,16 if key=="team_weapon_left" else 20,f)
 
 static func tick_grips(host,dt:float)->void:
 	for id in host.agents:
 		var a:Dictionary=host.agents[id]
-		if not a.has("team_weapon") and not a.has("team_weapon_left") and not (is_instance_valid(a.get("held_weapon_visual")) and a.held_weapon_visual.has_meta("physical_grip")):continue
+		if not a.has("team_weapon") and not a.has("team_weapon_left") and not (is_instance_valid(a.get("held_weapon_visual")) and a.held_weapon_visual.has_meta("held_grip")):continue
 		if not host.sandbox._alive(id):host.sandbox.drop_held_weapons(id);continue
 		var f:PackedFloat32Array=host.runtime.part_frames(id)
 		if f.size()!=147:continue
-		var motion:PackedFloat32Array=host.runtime.part_motion(id)
+		var motion:=PackedFloat32Array()
 		for key in ["team_weapon","team_weapon_left","held_weapon_visual"]:
 			var body:RigidBody3D=a.get(key)
-			if not is_instance_valid(body) or not body.has_meta("physical_grip"):continue
+			if not is_instance_valid(body) or not body.has_meta("held_grip"):continue
 			if not grip_step(host,id,body,16 if key=="team_weapon_left" else 20,f,motion,dt):
 				a.erase(key)
 				if key=="held_weapon_visual":
@@ -303,14 +269,14 @@ static func start_attack(brain,id:int,enemy:int,role:String,hand:int,move:String
 	brain._stop_learned(id);host._release_native_authority(id);host.recovery.cancel(id);host.runtime.animated(id,0);host.runtime.walk(id,0.0,0.0,host.yaw)
 	var length:float=0.0 if move=="kick" or role=="Fighter" else float(profile.length)
 	var seg:=strike_segment(brain,id,f,hand,length);var palm:Vector3=seg[0];var tip:Vector3=seg[1]
-	var duration:float=(0.56 if move=="guard" else 0.72 if move=="kick" else float(profile.duration)*(1.12 if move in ["reverse slash","spear sweep"] else 0.92 if move=="low slash" else 1.0))/fatigue
+	var duration:float=(0.56 if move=="guard" else 0.72 if move=="kick" else float(profile.duration)*(0.78 if length>0.0 else 1.0)*(1.08 if move in ["reverse slash","spear sweep"] else 0.92 if move=="low slash" else 1.0))/fatigue
 	var torso:Array[Quaternion]=[]
 	var rig:Array=host.agents[id].rig
 	for part in [7,8,9,10]:
 		var parent:int=int(rig[part].parent)
 		torso.append(host.recovery._q(f,parent).inverse()*host.recovery._q(f,part))
 	brain.actions[id]={"kind":"Team swing","target":enemy,"t":0.0,"duration":duration,"role":role,"hand":hand,"move":move,"length":length,"previous":tip,"previous_hand":palm,"hit":false,"torso_reference":torso}
-	b["next_attack"]=brain.time+duration+0.10
+	b["next_attack"]=brain.time+duration+(0.06 if length>0.0 else 0.10)
 	b["fighter_attacks"]=int(b.get("fighter_attacks",0))+1
 	return true
 
@@ -386,8 +352,8 @@ static func combat_pose(brain,id:int,out:PackedFloat32Array,f:PackedFloat32Array
 	var weights:=PackedFloat32Array();weights.resize(21)
 	# Arms and clavicles are always available to the voluntary pose layer.
 	for i in range(13,21):weights[i]=weight*(1.0 if (hand==20 and i>=17) or (hand==16 and i<=16) or move=="kick" else 0.72)
-	for i in range(7,11):weights[i]=weight*0.90
-	weights[11]=weight*0.15;weights[12]=weight*0.15
+	for i in range(7,11):weights[i]=weight
+	weights[11]=weight*0.30;weights[12]=weight*0.22
 	var up:Vector3=(brain._p(f,12)-brain._p(f,0)).normalized()
 	var safe:bool=supported and up.y>0.80 and rt.is_balancing(id) and not rt.is_fallen(id)
 	if move=="kick":safe=safe and brain.host.recovery._supported_part(id,f,6 if hand==3 else 3)
@@ -429,11 +395,11 @@ static func swing(brain,id:int,dt:float)->void:
 	var out:PackedFloat32Array=f.duplicate()
 	# Counter-rotate into a wind-up, then turn the torso through the strike.
 	# Keep the root and stance joints out of the animation mask.
-	var coil:float=smoothstep(0.0,0.27,phase);var drive:float=smoothstep(0.27,0.62,phase);var reset:float=smoothstep(0.70,1.0,phase)
+	var coil:float=smoothstep(0.0,0.20,phase);var drive:float=smoothstep(0.20,0.54,phase);var reset:float=smoothstep(0.68,1.0,phase)
 	var sign_value:float=1.0 if hand in [20,6] else -1.0
-	var yaw_twist:float=lerpf(-0.27,0.39,drive)*coil*(1.0-reset)*sign_value if move in ["slash","reverse slash","low slash","spear sweep","hook","jab"] else lerpf(-0.10,0.18,drive)*coil*(1.0-reset)*sign_value
+	var yaw_twist:float=lerpf(-0.52,0.72,drive)*coil*(1.0-reset)*sign_value if move in ["slash","reverse slash","low slash","spear sweep","hook","jab"] else lerpf(-0.20,0.34,drive)*coil*(1.0-reset)*sign_value
 	if move=="reverse slash":yaw_twist*=-1.0
-	var lean:float=lerpf(-0.10,0.20,drive)*coil*(1.0-reset) if move in ["thrust","overhead","kick"] else 0.08*coil*(1.0-reset)
+	var lean:float=lerpf(-0.22,0.35,drive)*coil*(1.0-reset) if move in ["thrust","overhead","kick"] else 0.14*coil*(1.0-reset)
 	if move=="guard":yaw_twist=0.0;lean=0.035*coil
 	var r=host.recovery
 	var rig:Array=host.agents[id].rig
@@ -448,7 +414,7 @@ static func swing(brain,id:int,dt:float)->void:
 		var desired:Quaternion=(lean_q*twist_q*actual.slerp(reference,0.55)).normalized()
 		rotate_chain(brain,id,out,part,(desired*actual.inverse()).normalized())
 	var shoulder:Vector3=brain._p(out,hand-2)
-	var wind:float=smoothstep(0.0,0.28,phase);var strike:float=smoothstep(0.28,0.60,phase);var relax:float=smoothstep(0.72,1.0,phase)
+	var wind:float=smoothstep(0.0,0.20,phase);var strike:float=smoothstep(0.20,0.54,phase);var relax:float=smoothstep(0.68,1.0,phase)
 	var goal:Vector3;var blade:Vector3
 	match move:
 		"thrust":
@@ -488,14 +454,16 @@ static func swing(brain,id:int,dt:float)->void:
 	var base:PackedFloat32Array=out.duplicate()
 	if move=="kick":leg_pose(brain,out,base,hand,goal)
 	else:brain._arm_pose(out,base,hand-2,goal,side-Vector3.UP)
-	if move=="guard" or move=="kick" or role=="Fighter" or role=="Ninja" or role=="Berserk":
+	if move=="guard" or move=="kick" or role=="Fighter" or float(a.length)>0.0:
 		for upper in [14,18]:
 			if upper+2==hand or host.runtime.is_severed(id,upper+2):continue
-			brain._arm_pose(out,base,upper,brain._guard_target(base,dir,dir.cross(Vector3.UP),-1.0 if upper==14 else 1.0),-Vector3.UP)
+			var support_goal:Vector3=brain._guard_target(base,dir,dir.cross(Vector3.UP),-1.0 if upper==14 else 1.0)
+			if float(a.length)>0.0 and move!="guard":support_goal+=side*lerpf(-0.10,0.10,strike)*wind-Vector3.UP*0.07*strike
+			brain._arm_pose(out,base,upper,support_goal,-Vector3.UP)
 	if move!="kick":align_hand(brain,out,hand,blade)
-	if role=="Lancer" and move!="kick" and not host.runtime.is_severed(id,16):
-		var held:RigidBody3D=weapon_body(host,id,20)
-		if is_instance_valid(held):brain._arm_pose(out,base,14,held.to_global(Vector3(0,0,-0.30)),-side-Vector3.UP)
+	if role in ["Lancer","Bat","Katana","Axe","Berserk"] and hand==20 and move!="kick" and not host.runtime.is_severed(id,16):
+		var support:Vector3=brain._p(out,20)+blade.normalized()*(0.30 if role=="Lancer" else -0.12)
+		brain._arm_pose(out,base,14,support,-side-Vector3.UP)
 		align_hand(brain,out,16,blade)
 	# Native upper-body motor targets and natural contact/reaction ownership.
 	combat_pose(brain,id,out,f,hand,move,wind*(1.0-relax),supported)
@@ -504,8 +472,8 @@ static func swing(brain,id:int,dt:float)->void:
 	var previous:Vector3=a.previous;var old_palm:Vector3=a.previous_hand
 	var velocity:Vector3=(tip-previous)/maxf(dt,0.001)
 	var held_body:RigidBody3D=weapon_body(host,id,hand) if float(a.length)>0.0 else null
-	if is_instance_valid(held_body):velocity=held_body.linear_velocity+held_body.angular_velocity.cross(tip-held_body.global_position)
-	if move!="guard" and phase>0.25 and phase<0.90 and not bool(a.hit) and (velocity.length()>0.55 or float(a.length)<=0.0):
+	
+	if move!="guard" and phase>0.20 and phase<0.90 and not bool(a.hit) and (velocity.length()>0.55 or float(a.length)<=0.0):
 		if clash(brain,id,a,palm,tip,velocity):
 			a.previous=tip;a.previous_hand=palm;return
 		# Test the actual moving blade at multiple points; nearest world obstacle
@@ -547,7 +515,8 @@ static func swing(brain,id:int,dt:float)->void:
 				victim=target;part=int(overlap[0]);impact=Vector3(overlap[1],overlap[2],overlap[3])
 		if victim>=0:
 			if is_instance_valid(held_body):
-				velocity=held_body.linear_velocity+held_body.angular_velocity.cross(impact-held_body.global_position)
+				var fraction:float=clampf((impact-palm).dot(tip-palm)/maxf((tip-palm).length_squared(),0.00001),0.0,1.0)
+				velocity=(palm.lerp(tip,fraction)-old_palm.lerp(previous,fraction))/maxf(dt,0.001)
 				if velocity.length()<0.35:a.previous=tip;a.previous_hand=palm;return
 			if velocity.length()<0.40:velocity=dir*0.40
 			a.hit=true
@@ -559,6 +528,4 @@ static func swing(brain,id:int,dt:float)->void:
 				else:brain._melee_contact(victim,part,impact,impulse,velocity.length(),float(profile.damage)*0.45,id,float(profile.power))
 			else:brain._melee_contact(victim,part,impact,impulse,velocity.length(),float(profile.damage)*(1.25 if move=="kick" else 1.0),id,float(profile.power))
 			host.runtime.impulse(id,hand,brain._p(f,hand),-impulse*0.32)
-			var body:RigidBody3D=weapon_body(host,id,hand) if float(a.length)>0.0 else null
-			if is_instance_valid(body):body.apply_impulse(-impulse.limit_length(8.0)*0.25,impact-body.global_position)
 	a.previous=tip;a.previous_hand=palm

@@ -693,11 +693,11 @@ func create_held_body(parent:Node3D,visual:Node3D,half:Vector3,mass:float)->Rigi
 	body.add_child(visual)
 	return body
 func release_weapon(id:int,body:RigidBody3D,hand:int)->void:
-	if not is_instance_valid(body) or (not body.freeze and not body.has_meta("physical_grip")):return
-	var was_physical:bool=body.has_meta("physical_grip")
+	if not is_instance_valid(body) or (not body.freeze and not body.has_meta("held_grip")):return
+	var was_held:bool=body.has_meta("held_grip")
 	Fighters.clear_attachment(body)
-	body.remove_meta("physical_grip");body.remove_meta("grip_owner")
-	if was_physical:
+	body.remove_meta("held_grip");body.remove_meta("grip_owner")
+	if was_held:
 		body.set_meta("native_drop_grace",Engine.get_physics_frames()+90);body.set_meta("native_drop_owner",id)
 	var f:PackedFloat32Array=studio.runtime.part_motion(id)
 	var velocity:Vector3=Vector3.ZERO;var spin:Vector3=Vector3.ZERO
@@ -705,7 +705,7 @@ func release_weapon(id:int,body:RigidBody3D,hand:int)->void:
 		velocity=Vector3(f[hand*6],f[hand*6+2],-f[hand*6+1]);spin=Vector3(f[hand*6+3],f[hand*6+5],-f[hand*6+4])
 	body.reparent(studio,true);body.top_level=false;body.collision_layer=1;body.collision_mask=1
 	body.freeze=false;body.sleeping=false;body.can_sleep=true
-	if not was_physical:body.linear_velocity=velocity;body.angular_velocity=spin
+	body.linear_velocity=velocity;body.angular_velocity=spin
 	if not studio.props.has(body):studio.props.append(body)
 func equip_pickup(id:int,body:RigidBody3D)->void:
 	if not studio.agents.has(id) or not is_instance_valid(body):return
@@ -764,7 +764,8 @@ func update_held_weapon(id:int)->void:
 			var half:=Vector3(0.06,0.075,maxf(0.15,FloatingWeapon.model_muzzle_distance(name)*0.62))
 			var body:=create_held_body(a["root"],gun,half,0.8 if half.z<0.25 else 3.0)
 			body.set_meta("kind","Gun");body.set_meta("weapon_index",weapon);a["held_weapon_visual"]=body
-	if is_instance_valid(a.get("held_weapon_visual")) and not a.held_weapon_visual.has_meta("physical_grip"):
+	if is_instance_valid(a.get("held_weapon_visual")) and not a.held_weapon_visual.has_meta("held_grip"):
 		var f:PackedFloat32Array=studio.runtime.part_frames(id)
 		if f.size()==147:Fighters.activate_grip(studio,id,a.held_weapon_visual,20,f)
+	Fighters.visual(studio,id)
 

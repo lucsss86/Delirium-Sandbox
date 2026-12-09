@@ -914,9 +914,10 @@ func _action_tick(id:int,dt:float)->void:
 		var arm_forward:Vector3=(_p(f,20)-_p(f,19)).normalized()
 		a["aim_alignment"]=arm_forward.dot((aim_point-_p(f,20)).normalized())
 		var gun:RigidBody3D=host.agents[id].get("held_weapon_visual")
-		if is_instance_valid(gun) and gun.has_meta("physical_grip"):
-			var muzzle:Vector3=gun.to_global(Vector3(0,0,-sandbox.weapon_muzzle_distance(int(sandbox.role_weapon.get(id,-1)))))
-			a["aim_alignment"]=(-gun.global_basis.z).normalized().dot((aim_point-muzzle).normalized())
+		if is_instance_valid(gun) and gun.has_meta("held_grip"):
+			var grip:Transform3D=Fighters.grip_target(host,id,gun,20,f)
+			var muzzle:Vector3=grip*Vector3(0,0,-sandbox.weapon_muzzle_distance(int(sandbox.role_weapon.get(id,-1))))
+			a["aim_alignment"]=(-grip.basis.z).normalized().dot((aim_point-muzzle).normalized())
 			a["aim_raised"]=float(a.aim_alignment)>.90
 		else:a["aim_raised"]=_p(f,20).y>_p(f,10).y-.14 and float(a.aim_alignment)>.55
 		if bool(a.get("aim_raised",false)) and living.has(id) and sandbox.brains.has(id):
@@ -1043,10 +1044,11 @@ func _fire_gun(id:int,target:int,f:PackedFloat32Array,tf:PackedFloat32Array)->bo
 	var origin:Vector3=_p(f,20);var aim:Vector3=(_p(tf,10)-origin).normalized()
 	var dir:Vector3=(origin-_p(f,19)).normalized()
 	var gun:RigidBody3D=host.agents[id].get("held_weapon_visual")
-	if is_instance_valid(gun) and gun.has_meta("physical_grip"):
-		var muzzle:Vector3=gun.to_global(Vector3(0,0,-sandbox.weapon_muzzle_distance(weapon)))
+	if is_instance_valid(gun) and gun.has_meta("held_grip"):
+		var grip:Transform3D=Fighters.grip_target(host,id,gun,20,f)
+		var muzzle:Vector3=grip*Vector3(0,0,-sandbox.weapon_muzzle_distance(weapon))
 		var toward:Vector3=(_p(tf,10)-muzzle).normalized()
-		var actual:Vector3=-gun.global_basis.z.normalized()
+		var actual:Vector3=-grip.basis.z.normalized()
 		var error:float=actual.angle_to(toward)
 		var tolerance:float=atan2(.28,maxf(1.0,muzzle.distance_to(_p(tf,10))))
 		if error>maxf(.035,tolerance) and float(actions.get(id,{}).get("t",0.0))<1.6:return false
@@ -1085,8 +1087,10 @@ func _shoot_ray(id:int,weapon:int,f:PackedFloat32Array,aim:Vector3=Vector3.ZERO)
 	var held:Transform3D=GripModel.grip_transform(str(host.runtime.weapon_name(weapon)),origin,dir)
 	muzzle=held*Vector3(0,0,-sandbox.weapon_muzzle_distance(weapon))
 	var gun:RigidBody3D=host.agents[id].get("held_weapon_visual") if host.agents.has(id) else null
-	if is_instance_valid(gun) and gun.has_meta("physical_grip"):
-		dir=-gun.global_basis.z.normalized();muzzle=gun.to_global(Vector3(0,0,-sandbox.weapon_muzzle_distance(weapon)))
+	if is_instance_valid(gun) and gun.has_meta("held_grip"):
+		if aim.length_squared()<=0.01:held=Fighters.grip_target(host,id,gun,20,f)
+		gun.global_transform=held
+		dir=-held.basis.z.normalized();muzzle=held*Vector3(0,0,-sandbox.weapon_muzzle_distance(weapon))
 	# First resolve the short hand-to-muzzle segment, then the full barrel ray.
 	# This lets contact shots at feet, props or a nearby wall register as well.
 	var reach:float=clampf(float(sandbox._weapon_data(weapon).get("range",40.0)),1.0,1500.0)
