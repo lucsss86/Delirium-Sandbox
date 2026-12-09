@@ -1571,14 +1571,13 @@ func _events(_dt:float)->void:
 		if time>float(turning[id]):
 			turning.erase(id)
 			if not blocked(id) and not actions.has(id):
-				var prop_gaze:bool=host._delirium_awareness_active() and host.awareness_controller.owns_gaze(id)
-				host.runtime.message(id,"bodyBalance useBodyTurn=false useHeadLook="+str(not prop_gaze and bool(host.awareness_options.get("balance_look",true))).to_lower())
+				host.runtime.message(id,"bodyBalance useBodyTurn=false useHeadLook=false headLookPos=0,0,0 headLookInstanceIndex=-1")
 	for id in looking.keys():
 		if not owns_gaze(id) and not blocked(id):
 			var prop_gaze:bool=host._delirium_awareness_active() and host.awareness_controller.owns_gaze(id)
 			if not prop_gaze:
 				host.runtime.message(id,"headLook start=false")
-				if host.runtime.is_balancing(id):host.runtime.message(id,"bodyBalance useHeadLook="+str(bool(host.awareness_options.get("balance_look",true))).to_lower())
+				if host.runtime.is_balancing(id):host.runtime.message(id,"bodyBalance useHeadLook=false headLookPos=0,0,0 headLookInstanceIndex=-1")
 			looking.erase(id)
 	for id in sandbox.roles.keys():
 		if not host.agents.has(id):continue

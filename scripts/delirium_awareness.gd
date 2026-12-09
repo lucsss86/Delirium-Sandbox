@@ -90,12 +90,14 @@ func _look(id:int,s:Dictionary,p:Vector3,velocity:Vector3,dt:float)->void:
 	var prefix:String="headLook " if s["look"] else "headLook start=true "
 	if _msg(id,prefix+"pos="+_v(target)+" vel="+_v(velocity)+" alwaysLook=true alwaysEyesHorizontal=true stiffness=5 damping=1"):
 		s["look"]=true;s["gaze"]=target
+# Release the stale target as well as HeadLook. Neutral neck motors follow the body
+# even on older SDK binaries; do not restart the balance behavior.
 func _stop_look(id:int,s:Dictionary,transfer:bool=true)->void:
 	if s["look"]:
 		if transfer:
 			_msg(id,"headLook start=false")
 			if runtime.is_balancing(id) and not runtime.is_fallen(id):
-				s["gaze_restore_pending"]=not _msg(id,"bodyBalance useHeadLook="+str(balance_look).to_lower())
+				s["gaze_restore_pending"]=not _msg(id,"bodyBalance useHeadLook=false headLookPos=0,0,0 headLookInstanceIndex=-1")
 			else:s["gaze_restore_pending"]=true
 		else:s["gaze_restore_pending"]=true
 	s["look"]=false;s["gaze_hold"]=0.0;s["gaze_release"]=0.0
@@ -804,7 +806,7 @@ func _gaze_tick(id:int,s:Dictionary,f:PackedFloat32Array,dt:float,threat:Diction
 		_stop_look(id,s,false);s["attention_until"]=0.0;return
 	if not s["look"] and s.get("gaze_restore_pending",false) and runtime.is_balancing(id) and not runtime.is_fallen(id):
 		_msg(id,"headLook start=false")
-		s["gaze_restore_pending"]=not _msg(id,"bodyBalance useHeadLook="+str(balance_look).to_lower())
+		s["gaze_restore_pending"]=not _msg(id,"bodyBalance useHeadLook=false headLookPos=0,0,0 headLookInstanceIndex=-1")
 	var attention:Variant=s.get("attention_node",null)
 	if is_instance_valid(attention) and hazard_time<float(s.get("attention_until",0.0)):
 		var tracked:Dictionary=_track_prop(s,f,attention)

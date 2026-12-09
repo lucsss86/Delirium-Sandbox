@@ -173,7 +173,7 @@ func _control(dt:float,f:PackedFloat32Array)->void:
 				var at:Vector3=center+Vector3(-sin(home_heading),0,-cos(home_heading))*2.0
 				runtime.message(actor,"bodyBalance useBodyTurn=true bodyTurnTimeout=0.45 useHeadLook=true headLookPos="+WaveMotion.native_vector(at));turn_retry=0.18
 			return
-		runtime.message(actor,"bodyBalance useBodyTurn=false useHeadLook=false")
+		runtime.message(actor,"bodyBalance useBodyTurn=false useHeadLook=false headLookPos=0,0,0 headLookInstanceIndex=-1")
 		return_home=false;wave_pending=wave_enabled;settle=0.0
 	if wave_active and flat_velocity.length()>=0.25:
 		_stop_wave();wave_pending=wave_enabled
