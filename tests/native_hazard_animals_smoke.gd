@@ -45,7 +45,17 @@ func begin()->void:
 				if not is_finite(x):all_finite=false
 			runtime.animal_remove(a)
 	check(all_finite,"all 14 animal controller variants return 26 finite frames")
-	_sdk_spawn_animal(0,0,Vector3(5,0,0));check(sdk_animals.size()==1,"animal scene spawns through host")
+	_sdk_spawn_animal(0,0,Vector3(5,0,0));check(sdk_animals.is_empty(),"authored animal blocked in host")
+	_sdk_spawn_animal(0,1,Vector3(5,0,0));check(sdk_animals.is_empty(),"experimental RDR2 blocked in host")
+	for species in range(-1,7):
+		var full_id:int=runtime.animal_spawn(species,Vector3(5,0,0),0.0,2)
+		check(full_id>=0,"full RDR2 native species "+str(species))
+		if full_id>=0:
+			for j in range(12):runtime.step()
+			var full_frames:PackedFloat32Array=runtime.animal_frames(full_id)
+			check(not full_frames.is_empty() and full_frames.size()%7==0,"full RDR2 finite frames "+str(species))
+			runtime.animal_remove(full_id)
+	_sdk_spawn_animal(0,2,Vector3(5,0,0));check(sdk_animals.size()==1,"full animal scene spawns through host")
 	if sdk_animals.size()==1:
 		check(sdk_animals.values()[0].nodes.size()==26,"actual capsule renderer creates 26 parts")
 		var a_id:int=sdk_animals.keys()[0]

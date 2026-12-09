@@ -653,6 +653,20 @@ func _refresh_shadow_mode()->void:
 		agents[id].erase("ao_frame")
 
 var fred_skin=preload("res://scripts/fred_skin.gd").new(self)
+var selected_model:String="Homer"
+var wilma_eye_style:String="Homer"
+var wilma_character_text:String=""
+var wilma_rig:Array=[]
+func select_character_model(name:String)->void:
+	if name not in ["Homer","Fred","Wilma"]:return
+	selected_model=name;fred_skin.set_enabled(name=="Fred")
+func _load_wilma()->bool:
+	if not wilma_rig.is_empty():return true
+	wilma_character_text=FileAccess.get_file_as_string("res://assets/skins/wilma-character.json")
+	var parsed:Variant=JSON.parse_string(wilma_character_text)
+	if not parsed is Dictionary or not parsed.has("build") or parsed.build.size()!=21:return false
+	wilma_rig=parsed.build
+	return true
 
 func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String="Average", team:int=0, custom:PackedFloat32Array=PackedFloat32Array()) -> void:
 	if sandbox!=null and role_internal.is_empty():
@@ -664,7 +678,14 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 		return
 	var pos := Vector3(0,0.015,0) if agents.is_empty() else Vector3(1.1 + float(agents.size()%12)*1.1,0.015,-0.7-float(agents.size()/12)*1.5)
 	if at.is_finite(): pos = at + Vector3.UP*0.015
-	var id: int = runtime.spawn(pos,0.0) if body=="Average" else runtime.spawn_body(pos,0.0,body,randi(),custom)
+	var model:String=selected_model
+	if role_internal in ["Mutated Homer","Distorted Homer"]:model="Homer"
+	var id:int=-1
+	if model=="Wilma":
+		if not _load_wilma() or not runtime.has_method("spawn_character"):
+			_set_status("Wilma native rig unavailable — update the native bridge");return
+		id=runtime.spawn_character(pos,0.0,wilma_character_text,body,randi(),custom)
+	else:id=runtime.spawn(pos,0.0) if body=="Average" else runtime.spawn_body(pos,0.0,body,randi(),custom)
 	if id < 0:
 		_set_status("Spawn failed: " + str(runtime.last_error()))
 		return
@@ -674,10 +695,11 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 	var nodes: Array[MeshInstance3D] = []
 	if shared_body_meshes.size()>192:shared_body_meshes.clear()
 	var dims:PackedFloat32Array=runtime.body_dimensions(id)
-	var actor_rig:Array=rig.duplicate(true)
+	var actor_rig:Array=(wilma_rig if model=="Wilma" else rig).duplicate(true)
+	if model=="Wilma":actor_rig[0]["model_slot"]="wilma"
 	for part_index in range(actor_rig.size()):
 		var p:Dictionary=actor_rig[part_index]
-		if dims.size()==63 and body!="Average":
+		if dims.size()==63 and (body!="Average" or model=="Wilma"):
 			var ratio:float=dims[part_index*3+1]/maxf(float(p["radius"]),0.001)
 			p["radius"]=dims[part_index*3+1];p["half"]=dims[part_index*3+2]
 			if p.get("boxed")!=null:
@@ -702,7 +724,12 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 		root.add_child(visual)
 		nodes.append(visual)
 	agents[id] = {"root":root,"nodes":nodes,"face":face.create(root) if face != null else [],"health":200.0,"body":body,"team":team,"rig":actor_rig,"custom":custom.duplicate()}
-	fred_skin.apply(id)
+	agents[id]["character_model"]=model
+	if model=="Fred":fred_skin.apply(id)
+	elif model=="Wilma":
+		root.name="Wilma_%d"%id
+		agents[id]["wilma_eyes"]=wilma_eye_style
+		if wilma_eye_style=="Fred":fred_skin.apply_eyes(id)
 	injuries.register(id)
 	var blob:=_new_ao_shadow(root,soft_shadow_material)
 	agents[id]["contact_shadow"]=blob
@@ -819,7 +846,7 @@ func _update_homer(id:int) -> void:
 		tag.position=nodes[12].position+Vector3.UP*0.30
 		var text_now:String=("NPC " if agents[id].has("smart_role") else "")+str(agents[id].get("role","Homer"))+" · "+str(sandbox.brains.get(id,{}).get("state","Idle"))
 		if tag.text!=text_now:tag.text=text_now
-	if bool(agents[id].get("fred_skin",false)):
+	if bool(agents[id].get("fred_skin",false)) or agents[id].get("wilma_eyes", "") == "Fred":
 		fred_skin.refresh_eyes(id)
 	elif face != null:
 		var mood:float=0.0
@@ -2588,6 +2615,8 @@ func _apply_body_palette(id:int) -> void:
 		var role:String=agents[id].get("role","Homer")
 		if int(agents[id].get("team",0))>0:
 			c=SpawnCatalog.COLORS[int(agents[id]["team"])]
+		elif agents[id].get("character_model", "") == "Wilma":
+			c=Color("D9C5F2")
 		elif bool(agents[id].get("fred_skin",false)):
 			c=fred_skin.NEUTRAL
 		elif faction_colors and player_mode and role!="Homer":
@@ -4774,6 +4803,8 @@ func _living_personality_editor()->void:
 
 # Actual SDK animal capsule fixtures, rendered with source-defined dimensions.
 func _sdk_spawn_animal(species:int,mode:int,at:Vector3)->void:
+	if mode!=2:
+		_set_status("Only full RDR2 animals are available in the spawn menu");return
 	if lan!=null and (lan.is_host() or lan.is_client()):
 		_set_status("Animal fixtures are local-only for now");return
 	var id:int=runtime.animal_spawn(species,at,0.0,mode)

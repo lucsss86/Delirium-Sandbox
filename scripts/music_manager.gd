@@ -22,6 +22,9 @@ var played:Array = []
 var pool_stamp:String = ""
 var manual_preview:bool = false
 var api_key:String = "" # session only
+# API metadata is session-local; the soundtrack continues to use authorized local files.
+var youtube_playlist_id:String=""
+var youtube_playlist_items:Array[Dictionary]=[]
 var downloading:bool = false
 var download_status:String = ""
 func _ready()->void:

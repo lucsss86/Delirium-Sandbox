@@ -59,6 +59,10 @@ func apply(id:int)->void:
 	a.root.name="Fred_%d"%id
 	for i in range(21):
 		var m:Mesh=mesh_for(i,rig[i]);if m!=null:nodes[i].mesh=m
+	apply_eyes(id)
+func apply_eyes(id:int)->void:
+	if not ready_meshes() or not host.agents.has(id):return
+	var a:Dictionary=host.agents[id];var nodes:Array=a.nodes;var rig:Array=a.rig
 	for n in a.get("face",[]):
 		if is_instance_valid(n):n.hide();n.queue_free()
 	var eyes:Array[MeshInstance3D]=[]

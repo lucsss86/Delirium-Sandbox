@@ -24,6 +24,7 @@ var enabled := true
 var world: World3D
 var profiles: Dictionary = {}
 var actor_rigs:Dictionary={}
+var male_asset_rotations:Array[Quaternion]=[]
 var action_states: Dictionary = {}
 var aim_states:Dictionary={}
 var frozen: Dictionary = {}
@@ -92,6 +93,44 @@ func _sample(name:String,phase:float)->PackedFloat32Array:
 	var fraction:float=fmod(x,1.0)
 	for i in range(N): _put(f,_p(a,i).lerp(_p(b,i),fraction),_q(a,i).slerp(_q(b,i),fraction).normalized())
 	return f
+# Retarget only shared male clips. Live poses and native transform packets already
+# use the actor's geometry, so they only need a joint-consistency check.
+func _wilma(id:int)->bool:
+	var local:Array=actor_rigs.get(id,[])
+	return local.size()==N and local[0].get("model_slot", "")=="wilma"
+func _vec(v:Array)->Vector3:
+	return Vector3(float(v[0]),float(v[1]),float(v[2]))
+func _asset_quat(frame:Array)->Quaternion:
+	var m:=Basis(_vec(frame[0]),_vec(frame[1]),_vec(frame[2])).transposed()
+	return (Basis(Quaternion(Vector3.BACK,PI))*m).get_rotation_quaternion().normalized()
+func _load_male_asset_rotations()->bool:
+	if male_asset_rotations.size()==N:return true
+	var data:Variant=JSON.parse_string(FileAccess.get_file_as_string("res://assets/homer-gta1040.json"))
+	if not data is Dictionary or data.get("parts",[]).size()!=N:return false
+	male_asset_rotations.clear()
+	for part in data.parts:male_asset_rotations.append(_asset_quat(part.frame))
+	return true
+func _connected_pose(id:int,f:PackedFloat32Array)->PackedFloat32Array:
+	if not _wilma(id) or f.size()!=N*7 or has_cuts(id):return f
+	var local:Array=actor_rigs[id]
+	var out:=f.duplicate()
+	for i in range(1,N):
+		var parent:int=local[i]["parent"]
+		var rot:=_q(out,i)
+		var pos:=_p(out,parent)+_q(out,parent)*_vec(local[i]["anchor_parent"])-rot*_vec(local[i]["anchor"])
+		_write(out,i,pos,rot)
+	return out
+func _sample_actor(id:int,name:String,phase:float)->PackedFloat32Array:
+	var f:=_sample(name,phase)
+	if not _wilma(id) or f.size()!=N*7 or not _load_male_asset_rotations():return f
+	var local:Array=actor_rigs[id]
+	var out:=f.duplicate()
+	for i in range(N):
+		var v:Array=local[i]["frame"]["rot"]
+		var neutral:=Quaternion(float(v[0]),float(v[1]),float(v[2]),float(v[3])).normalized()
+		var rot:=(_q(f,i)*male_asset_rotations[i].inverse()*neutral).normalized()
+		_write(out,i,_p(f,i),rot)
+	return _connected_pose(id,out)
 func _yaw(q:Quaternion)->float:
 	var a:Vector3=q*Vector3(0,1,0)
 	return atan2(a.y,a.x)
@@ -138,7 +177,7 @@ func _state_array(f:PackedFloat32Array,previous:PackedFloat32Array,dt:float)->Pa
 		out.append_array(PackedFloat32Array([p.x,p.y,p.z,q.x,q.y,q.z,q.w,vel.x,vel.y,vel.z,ang.x,ang.y,ang.z]))
 	return out
 func _apply(id:int,f:PackedFloat32Array,previous:PackedFloat32Array,dt:float)->bool:
-	var state:=_state_array(f,previous,dt)
+	var state:=_state_array(_connected_pose(id,f),_connected_pose(id,previous),dt)
 	var ok:bool=runtime.animation_pose(id,state)>=0
 	if ok:last_states[id]=state
 	return ok
@@ -171,7 +210,7 @@ func recovery_clear(id:int,f:PackedFloat32Array)->bool:
 func _fresh(id:int,f:PackedFloat32Array,prev:PackedFloat32Array,dt:float)->bool:
 	if has_cuts(id) or (rising(id) and not recovery_clear(id,f)):
 		last_states.erase(id);runtime.animated(id,0);return true
-	var ok:bool=runtime.handoff(id,_state_array(f,prev,dt))>=0
+	var ok:bool=runtime.handoff(id,_state_array(_connected_pose(id,f),_connected_pose(id,prev),dt))>=0
 	last_states.erase(id)
 	return ok
 func _resume_motion(id:int,f:PackedFloat32Array)->bool:
@@ -224,16 +263,16 @@ func begin(id:int)->bool:
 	# Delirium Clips::start aligns each candidate chest orientation and picks the closer clip.
 	const CHEST:=7
 	for candidate in ["front","back"]:
-		var f:=_sample(candidate,0.0)
+		var f:=_sample_actor(id,candidate,0.0)
 		var q:=Quaternion(Vector3(0,0,1),_yaw(_q(lay,CHEST))-_yaw(_q(f,CHEST)))
 		var cost:float=(q*_q(f,CHEST)).angle_to(_q(lay,CHEST))
 		if cost<best:
 			best=cost;name=candidate;turn=q;root=_p(lay,0)-q*_p(f,0)
 	var ground:=_ground(lay)
 	root.z=ground+1.0
-	var first:=_ground_clip(_placed(_sample(name,0.0),root,turn),ground)
+	var first:=_ground_clip(_placed(_sample_actor(id,name,0.0),root,turn),ground)
 	for i in range(5):
-		if not recovery_clear(id,_ground_clip(_placed(_sample(name,float(i)/4.0),root,turn),ground)):return false
+		if not recovery_clear(id,_ground_clip(_placed(_sample_actor(id,name,float(i)/4.0),root,turn),ground)):return false
 	runtime.follow_mask(id,PackedFloat32Array(),0.0,0.0,0.0)
 	runtime.task(id,"stop")
 	runtime.animated(id,1)
@@ -294,7 +333,7 @@ func tick(id:int,dt:float,automatic:bool,held:bool,_override:PackedFloat32Array)
 		st["t"]=float(st["t"])+dt
 		var t:float=st["t"]
 		var duration:float=clips[st["clip"]]["duration"]
-		var f:=_ground_clip(_placed(_sample(st["clip"],t/duration),st["root"],st["turn"]),float(st["ground"]))
+		var f:=_ground_clip(_placed(_sample_actor(id,st["clip"],t/duration),st["root"],st["turn"]),float(st["ground"]))
 		var u:=clampf(t/0.6,0,1)
 		f=_blend_offset(f,st["first"],st["lay"],1.0-u*u*(3-2*u))
 		var penetration:float=float(st["ground"])-_floor(f)
@@ -428,8 +467,8 @@ func locomotion(id:int,move:Vector2,camera_yaw:float,dt:float,held:bool,world:Wo
 	next.z=lerpf(root.z,float(floor_hit["position"].y)+1.0,minf(1,dt*16.0))
 	st["root"]=next;st["t"]=float(st["t"])+dt*(1.0 if idle_now else move.length()*gait_rate)
 	var clip_phase:float=clampf(float(st["t"])/duration,0,1) if stopping else fposmod(float(st["t"]),duration)/duration
-	var f:=_ground_clip(_placed(_sample(active_clip,clip_phase),next,st["turn"]),next.z-1.0)
-	if role!="normal":f=_foot_ik(f,next.z-1.0,world)
+	var f:=_ground_clip(_placed(_sample_actor(id,active_clip,clip_phase),next,st["turn"]),next.z-1.0)
+	if role!="normal" and not _wilma(id):f=_foot_ik(f,next.z-1.0,world)
 	st["blend_t"]=float(st.get("blend_t",0.0))+dt
 	var fade:float=smoothstep(0.0,0.22,float(st["blend_t"]))
 	if fade<1.0:
@@ -451,7 +490,7 @@ func action(id:int,name:String,heading:float=NAN)->bool:
 		action_states[id]={"clip":name,"t":0.0,"upper":true,"heading":heading}
 		return true
 	if not active(id) and not feet_supported(id):return false
-	var first:=_sample(name,0.0)
+	var first:=_sample_actor(id,name,0.0)
 	var turn:=Quaternion(Vector3(0,0,1),(heading if is_finite(heading) else _body_heading(lay))-_body_heading(first))
 	var ground:=_ground(lay)
 	var root:=_p(lay,0)-turn*_p(first,0)
@@ -485,9 +524,9 @@ func action_tick(id:int,dt:float)->void:
 		var ground:=world.direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(next.x,start.z+0.25,-next.y),Vector3(next.x,start.z-1.4,-next.y)))
 		if wall.is_empty() and not ground.is_empty() and absf(float(ground["position"].y)-float(st["ground"]))<0.30:
 			st["ground"]=float(ground["position"].y);next.z=float(st["ground"])+1.0;st["root"]=next
-	var f:=_ground_clip(_placed(_sample(st["clip"],float(st["t"])/duration),st["root"],st["turn"]),float(st["ground"]))
+	var f:=_ground_clip(_placed(_sample_actor(id,st["clip"],float(st["t"])/duration),st["root"],st["turn"]),float(st["ground"]))
 	var k:=1.0-clampf(float(st["t"])/0.15,0,1)
-	var first:=_ground_clip(_placed(_sample(st["clip"],0.0),st["root"],st["turn"]),float(st["ground"]))
+	var first:=_ground_clip(_placed(_sample_actor(id,st["clip"],0.0),st["root"],st["turn"]),float(st["ground"]))
 	f=_blend_offset(f,first,st["lay"],k)
 	if not _apply(id,f,st["prev"],dt) or float(st["t"])>=duration:
 		interrupt_action(id)
@@ -576,20 +615,21 @@ func _upper_layer(id:int,base:PackedFloat32Array)->PackedFloat32Array:
 	var st:Dictionary=action_states[id] if firing else aim_states[id]
 	var duration:float=clips[st["clip"]]["duration"]
 	var t:float=st["t"]
-	var gun:=_sample(st["clip"],clampf(t/duration,0,1))
+	var gun:=_sample_actor(id,st["clip"],clampf(t/duration,0,1))
 	var weight:float=smoothstep(0.0,0.12,t)
 	if firing and not aim_states.has(id):weight=minf(weight,1.0-smoothstep(maxf(0.12,duration-0.18),duration,t))
 	var out:=base.duplicate()
 	var heading:float=st.get("heading",NAN)
 	var twist:float=clampf(wrapf(heading-_body_heading(base),-PI,PI),-1.15,1.15) if is_finite(heading) else 0.0
+	var local_rig:Array=actor_rigs.get(id,rig)
 	for i in range(7,N):
-		var parent:int=rig[i]["parent"]
+		var parent:int=local_rig[i]["parent"]
 		var local:Quaternion=_q(base,parent).inverse()*_q(base,i)
 		var target:Quaternion=_q(gun,parent).inverse()*_q(gun,i)
 		var q:Quaternion=(_q(out,parent)*local.slerp(target,weight)).normalized()
 		if i==7:q=(Quaternion(Vector3(0,0,1),twist*weight)*q).normalized()
-		var anchor:Array=rig[i]["anchor_parent"]
-		var pos:Vector3=_p(out,parent)+_q(out,parent)*Vector3(anchor[0],anchor[1],anchor[2])-q*_anchor(i)
+		var anchor:Array=local_rig[i]["anchor_parent"]
+		var pos:Vector3=_p(out,parent)+_q(out,parent)*_vec(anchor)-q*_vec(local_rig[i]["anchor"])
 		_write(out,i,pos,q)
 	return out
 

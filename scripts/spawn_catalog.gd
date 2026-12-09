@@ -10,6 +10,8 @@ var panel:VBoxContainer
 var listing:VBoxContainer
 var items:Array=[]
 var category:="Homers"
+var npc_bar:GridContainer
+const NPC_TABS={"Homers":"Euphoria Dummy","AI":"Experimental AI","NPCs":"NPC AI","Monsters":"Monsters","Animals":"Animals"}
 var team:=0
 var body:="Average"
 var custom:=PackedFloat32Array([1,1,1,1,1,1,77,0])
@@ -54,11 +56,13 @@ func build(v:VBoxContainer)->void:
 	var title:=Label.new();title.text="SPAWN CATALOG";title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;header.add_child(title)
 	expand_button=host._button(header,"□",_toggle_expanded);expand_button.tooltip_text="Expand spawn menu";expand_button.custom_minimum_size=Vector2(44,44)
 	host._button(header,"×",_return_to_world).tooltip_text="Close spawn menu"
-	host.fred_skin.add_checkbox(header)
 	label=host._info(v,"Drag an item into the world and release. Blue = spawn preview.")
 	category_bar=GridContainer.new();category_bar.columns=2;v.add_child(category_bar)
-	for name in ["Homers","AI","NPCs","Fighters","Guns","Objects","Animals","Monsters","Teams"]:
-		var tab:Button=host._button(category_bar,name,_category.bind(name));tab.toggle_mode=true;tab.add_theme_color_override("font_pressed_color",UI.INK);tab.add_theme_color_override("font_hover_pressed_color",UI.INK)
+	for name in ["NPCs","Models","Fighters","Guns","Objects","Teams"]:
+		var tab:Button=host._button(category_bar,name,_primary.bind(name));tab.toggle_mode=true;tab.add_theme_color_override("font_pressed_color",UI.INK);tab.add_theme_color_override("font_hover_pressed_color",UI.INK)
+	npc_bar=GridContainer.new();npc_bar.columns=2;v.add_child(npc_bar)
+	for key in NPC_TABS:
+		var sub:Button=host._button(npc_bar,NPC_TABS[key],_category.bind(key));sub.toggle_mode=true;sub.set_meta("category",key)
 	layout=HBoxContainer.new();layout.size_flags_horizontal=Control.SIZE_EXPAND_FILL;layout.add_theme_constant_override("separation",12);v.add_child(layout)
 	main_column=VBoxContainer.new();main_column.size_flags_horizontal=Control.SIZE_EXPAND_FILL;layout.add_child(main_column)
 	listing=VBoxContainer.new();listing.size_flags_horizontal=Control.SIZE_EXPAND_FILL;main_column.add_child(listing)
@@ -97,12 +101,13 @@ func update_layout()->void:
 	if not expanded or not is_instance_valid(tools_scroll):return
 	_sync_tool()
 	var available:float=host.ui_root.size.x
-	category_bar.columns=9 if available>=1050 else 3
+	category_bar.columns=6 if available>=1050 else 3
+	npc_bar.columns=5 if available>=1050 else 2
 	if is_instance_valid(item_grid):item_grid.columns=3 if available>=1050 else 2
 	tools_panel.custom_minimum_size.x=clampf(available*0.23,170.0,290.0)
 	# The outer drawer remains unchanged in compact mode. In expanded mode
 	# each pane scrolls separately, with the header and tabs kept in place.
-	var pane_height:float=maxf(150.0,host.drawer.size.y-(145.0 if category_bar.columns==9 else 223.0))
+	var pane_height:float=maxf(150.0,host.drawer.size.y-(195.0 if category_bar.columns==6 else 270.0))
 	item_scroll.custom_minimum_size.y=pane_height
 	tools_scroll.custom_minimum_size.y=maxf(72.0,pane_height-162.0)
 func _build_tools()->void:
@@ -146,13 +151,30 @@ func _choose_tool(name:String)->void:
 	if host.player_mode:host._sandbox_tool("Complex Mechanisms")
 	else:host._set_tool("Complex Mechanisms")
 	_sync_tool()
+func _primary(name:String)->void:
+	_category("Homers" if name=="NPCs" else name)
 func _category(name:String)->void:
 	cancel();category=name
 	for child in listing.get_children():listing.remove_child(child);child.queue_free()
-	items.clear();item_grid=null;host._heading(listing,name.to_upper())
+	items.clear();item_grid=null;host._heading(listing,str(NPC_TABS.get(name,name)).to_upper())
 	if expanded and is_instance_valid(item_scroll):item_scroll.scroll_vertical=0
-	for tab in category_bar.get_children():tab.set_pressed_no_signal(tab.text==name)
+	npc_bar.visible=NPC_TABS.has(name)
+	for tab in category_bar.get_children():tab.set_pressed_no_signal(tab.text==("NPCs" if NPC_TABS.has(name) else name))
+	for tab in npc_bar.get_children():tab.set_pressed_no_signal(tab.get_meta("category")==name)
 	match name:
+		"Models":
+			host._info(listing,"Selected model applies to newly spawned humanoids. Existing actors are unchanged.")
+			var cards:=GridContainer.new();cards.columns=3;listing.add_child(cards)
+			for model in ["Homer","Fred","Wilma"]:
+				var button:=Button.new();button.text=model;button.toggle_mode=true;button.button_pressed=host.selected_model==model
+				button.icon=load("res://assets/skins/preview_"+model.to_lower()+".png")
+				button.expand_icon=true;button.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER;button.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP
+				button.custom_minimum_size=Vector2(90,152);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL;cards.add_child(button)
+				button.pressed.connect(_select_model.bind(model))
+			if host.selected_model=="Wilma":
+				var eyes:=OptionButton.new();eyes.add_item("Homer eyes");eyes.add_item("Fred eyes");eyes.select(1 if host.wilma_eye_style=="Fred" else 0);listing.add_child(eyes)
+				eyes.item_selected.connect(func(i):host.wilma_eye_style="Fred" if i==1 else "Homer")
+				host._info(listing,"Wilma · light lilac · native collision dimensions from Wilma.art")
 		"Homers":
 			for b in BODIES:_item(b,{"kind":"actor","role":"Homer","body":b})
 			for i in range(8):
@@ -198,15 +220,13 @@ func _category(name:String)->void:
 				_item("Horse / Original 0.9.3 RDR2",{"kind":"animal","species":-1,"mode":2})
 				for i in range(host.runtime.animal_count()):
 					var species:String=host.runtime.animal_name(i)
-					_item(species+" / Authored",{"kind":"animal","species":i,"mode":0})
-					_item(species+" / RDR2 experimental",{"kind":"animal","species":i,"mode":1})
 					_item(species+" / Original RDR2 profile",{"kind":"animal","species":i,"mode":2})
 			host._button(listing,"Test physical push on last animal",host._sdk_animal_impulse)
 			host._button(listing,"Move last animal toward aim",host._sdk_animal_move_last.bind(true))
 			host._button(listing,"Stop last animal",host._sdk_animal_move_last.bind(false))
 			host._button(listing,"Apply original standing task",host._sdk_animal_restore_stand)
 			host._button(listing,"Clear animals",host._sdk_clear_animals)
-			host._info(listing,"Native quadruped fixtures, local only. Capsule visuals; experimental controllers, not complete species AI.")
+			host._info(listing,"Full RDR2 native profile only. Local simulation; capsule visuals.")
 		"Monsters":
 			for kind in ["Mutant Spider","Mutated Homer","Distorted Homer"]:_item(kind,{"kind":"monster","name":kind})
 			host._info(listing,"Experimental creatures. Native humanoid mutants; procedural eight-legged spider.")
@@ -216,6 +236,8 @@ func _category(name:String)->void:
 				button.add_theme_color_override("font_color",COLORS[i])
 			host._button(listing,"Assign selected Homer",_assign)
 			host._info(listing,"New Homers inherit this team. Different teams can become rivals or friends; cops pursue bandits.")
+func _select_model(model:String)->void:
+	host.select_character_model(model);_category("Models")
 func for_name(picker:OptionButton,names:Array)->void:
 	for name in names:picker.add_item(name)
 func _custom(value:float,index:int)->void:custom[index]=value

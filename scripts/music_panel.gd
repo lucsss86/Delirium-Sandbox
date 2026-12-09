@@ -25,6 +25,10 @@ var slider_titles:Dictionary={}
 var dragging:bool=false
 var playlist_picker:OptionButton
 var playlist_stamp:String=""
+var youtube_playlist:LineEdit
+var youtube_lane:OptionButton
+var imported_youtube:Array[Dictionary]=[]
+var imported_playlist_id:String=""
 func setup()->void:
 	manager=get_node("/root/MusicManager")
 	size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -43,7 +47,7 @@ func setup()->void:
 		dragging=false
 		if manager.player.stream!=null:manager.player.seek(progress.value*manager.player.stream.get_length()))
 	page_picker=OptionButton.new();page_picker.fit_to_longest_item=false;add_child(page_picker)
-	for title in ["Playback & theme rules","Music library & imports","YouTube discovery"]:
+	for title in ["Playback & theme rules","Music library & imports","YouTube / import playlist"]:
 		page_picker.add_item(title)
 		var page:=VBoxContainer.new();page.size_flags_horizontal=Control.SIZE_EXPAND_FILL;page.add_theme_constant_override("separation",8);add_child(page);pages.append(page)
 	page_picker.item_selected.connect(_show_page)
@@ -92,10 +96,26 @@ func setup()->void:
 	var filter:=LineEdit.new();filter.placeholder_text="Filter music library";files_page.add_child(filter)
 	filter.text_changed.connect(func(v):library_filter=v;_refresh_library())
 	library=VBoxContainer.new();files_page.add_child(library)
-	_label(youtube,"YOUTUBE DISCOVERY",19)
-	_label(youtube,"Search videos and public playlists on YouTube. Open results there; import audio files you have permission to use. No YouTube audio extraction.",13)
-	key=LineEdit.new();key.secret=true;key.placeholder_text="YouTube Data API key (session only)";key.text=manager.api_key;youtube.add_child(key)
+	_label(youtube,"YOUTUBE · API KEY & PLAYLISTS",19)
+	_label(youtube,"Paste your own YouTube Data API v3 key. Public/unlisted playlists can be imported as video links; use local authorized audio for the in-game soundtrack. Private playlists need account authorization.",13)
+	key=LineEdit.new();key.secret=true;key.placeholder_text="Paste YouTube Data API key";key.text=manager.api_key;key.custom_minimum_size.y=44;youtube.add_child(key)
 	key.text_changed.connect(func(v):manager.api_key=v.strip_edges())
+	var key_actions:=HFlowContainer.new();youtube.add_child(key_actions)
+	_button(key_actions,"Show / hide key",func():key.secret=not key.secret)
+	_button(key_actions,"Clear key",func():key.clear();manager.api_key="")
+	_button(key_actions,"Get an API key",func():OS.shell_open("https://console.cloud.google.com/apis/credentials"))
+	imported_playlist_id=manager.youtube_playlist_id
+	imported_youtube.assign(manager.youtube_playlist_items)
+	youtube_playlist=LineEdit.new();youtube_playlist.placeholder_text="Paste YouTube playlist URL or ID";youtube_playlist.text=imported_playlist_id;youtube_playlist.custom_minimum_size.y=44;youtube.add_child(youtube_playlist)
+	youtube_lane=OptionButton.new();youtube.add_child(youtube_lane)
+	for title in ["Main menu","Normal gameplay","Fight"]:youtube_lane.add_item(title)
+	youtube_lane.select(1)
+	_button(youtube,"Import YouTube playlist",func():_import_youtube_playlist(youtube_playlist.text))
+	youtube_playlist.text_submitted.connect(func(v):_import_youtube_playlist(v))
+	_button(youtube,"Open imported playlist",func():
+		if not imported_playlist_id.is_empty():OS.shell_open("https://www.youtube.com/playlist?list="+imported_playlist_id))
+	_button(youtube,"Import authorized audio into selected theme",func():lane.select(youtube_lane.selected);_import_files())
+	_label(youtube,"API key stays in this session; imported links are not downloaded audio.",12)
 	query=LineEdit.new();query.placeholder_text="Search songs, artists or playlists";youtube.add_child(query)
 	search_type=OptionButton.new();search_type.add_item("Videos");search_type.add_item("Playlists");youtube.add_child(search_type)
 	search_button=_button(youtube,"Search YouTube",_search)
@@ -103,6 +123,8 @@ func setup()->void:
 	query.text_submitted.connect(func(_v):_search())
 	_button(youtube,"Clear temporary search cache",_clear_results)
 	results=VBoxContainer.new();youtube.add_child(results)
+	var shortcut:=Button.new();shortcut.text="YouTube API key / import playlist";shortcut.custom_minimum_size.y=42;add_child(shortcut);move_child(shortcut,3)
+	shortcut.pressed.connect(func():page_picker.select(2);_show_page(2))
 	_show_page(0)
 	manager.changed.connect(_on_change)
 	visibility_changed.connect(func():
@@ -112,6 +134,7 @@ func setup()->void:
 func _show_page(index:int)->void:
 	for i in range(pages.size()):pages[i].visible=i==index
 	if index!=2:_clear_results()
+	elif not imported_youtube.is_empty():_show_imported_page(0)
 func _process(delta:float)->void:
 	if not is_visible_in_tree() or not is_instance_valid(progress):return
 	progress_clock+=delta
@@ -273,7 +296,7 @@ func _fetch_results(url:String,is_playlist:bool)->void:
 		_label(body,str(snippet.get("title","Untitled")),14);_label(body,str(snippet.get("channelTitle","YouTube")),12)
 		var link:String="https://www.youtube.com/playlist?list="+id if playlist else "https://www.youtube.com/watch?v="+id
 		_button(body,"Open on YouTube",func():OS.shell_open(link))
-		if playlist:_button(body,"Browse playlist tracks",func():_fetch_results("https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=15&playlistId="+id.uri_encode()+"&key="+manager.api_key.uri_encode(),true))
+		if playlist:_button(body,"Import playlist links",func():_import_youtube_playlist(id))
 		var thumbnail:String=str(snippet.get("thumbnails",{}).get("default",{}).get("url",""))
 		if thumbnail.begins_with("https://i.ytimg.com/"):_thumbnail(thumbnail,thumb,token)
 	var next:String=str(json.get("nextPageToken",""))
@@ -288,3 +311,61 @@ func _exit_tree()->void:
 	for request in requests:
 		if is_instance_valid(request):request.cancel_request()
 	requests.clear()
+
+# Accept an explicit public/unlisted playlist ID or YouTube URL only. Never log the key.
+func _playlist_id(text:String)->String:
+	var value:=text.strip_edges()
+	if value.contains("://"):
+		if not value.begins_with("https://www.youtube.com/") and not value.begins_with("https://youtube.com/") and not value.begins_with("https://music.youtube.com/") and not value.begins_with("https://m.youtube.com/") and not value.begins_with("https://youtu.be/"):return ""
+		var args:=value.split("?",true,1)
+		if args.size()!=2:return ""
+		value=""
+		for pair in args[1].split("&"):
+			if pair.begins_with("list="):value=pair.trim_prefix("list=").split("#")[0].uri_decode();break
+	if value.length()<2 or value.length()>160:return ""
+	for c in value:
+		if not c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-":return ""
+	return value
+func _import_youtube_playlist(text:String)->void:
+	if manager.api_key.is_empty():status.text="Enter your YouTube API key first";return
+	var id:=_playlist_id(text)
+	if id.is_empty():status.text="Invalid YouTube playlist URL or ID";return
+	_clear_results();var token:int=generation;search_button.disabled=true
+	_label(results,"Importing playlist links…",13)
+	var next:="";var loaded:Array[Dictionary]=[];var seen:Dictionary={}
+	for page in range(20):
+		var url:String="https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=50&playlistId="+id.uri_encode()+"&key="+manager.api_key.uri_encode()
+		if not next.is_empty():url+="&pageToken="+next.uri_encode()
+		var response:Array=await _http_get(url,4*1024*1024)
+		if token!=generation:return
+		if response.size()!=4 or int(response[0])!=HTTPRequest.RESULT_SUCCESS or int(response[1])!=200:
+			search_button.disabled=false;status.text="Playlist request failed. Check key, quota, network or playlist visibility."
+			for child in results.get_children():results.remove_child(child);child.queue_free()
+			_label(results,status.text,13);return
+		var data:Variant=JSON.parse_string(response[3].get_string_from_utf8())
+		if not data is Dictionary:search_button.disabled=false;status.text="Invalid playlist response";return
+		for item in data.get("items",[]):
+			var snippet:Dictionary=item.get("snippet",{});var video:String=str(snippet.get("resourceId",{}).get("videoId",""))
+			if video.is_empty() or seen.has(video):continue
+			seen[video]=true;loaded.append({"id":video,"title":str(snippet.get("title","Untitled")),"channel":str(snippet.get("videoOwnerChannelTitle",snippet.get("channelTitle","YouTube")))})
+		next=str(data.get("nextPageToken",""))
+		if next.is_empty():break
+	imported_youtube=loaded;imported_playlist_id=id;youtube_playlist.text=id
+	manager.youtube_playlist_id=id;manager.youtube_playlist_items.assign(loaded)
+	for child in results.get_children():results.remove_child(child);child.queue_free()
+	search_button.disabled=false
+	status.text="Imported %d video links%s"%[loaded.size()," (first 1,000 items)" if not next.is_empty() else ""]
+	_label(results,"YouTube playlist · %d videos (links only)"%loaded.size(),16)
+	_show_imported_page(0)
+func _show_imported_page(index:int)->void:
+	for child in results.get_children():results.remove_child(child);child.queue_free()
+	var count:int=imported_youtube.size();var start:int=clampi(index,0,maxi(0,count-1))
+	_label(results,"YouTube · %d imported links"%count,16)
+	for i in range(start,mini(start+20,count)):
+		var item:Dictionary=imported_youtube[i]
+		var body:=VBoxContainer.new();results.add_child(body)
+		_label(body,str(item.title),14);_label(body,str(item.channel),12)
+		var video:String=str(item.id)
+		_button(body,"Open on YouTube",func():OS.shell_open("https://www.youtube.com/watch?v="+video))
+	if start>0:_button(results,"Previous tracks",func():_show_imported_page(maxi(0,start-20)))
+	if start+20<count:_button(results,"Next tracks",func():_show_imported_page(start+20))
