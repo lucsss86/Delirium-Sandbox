@@ -396,7 +396,7 @@ func stabilize_stride(f:PackedFloat32Array,root_step:Vector3,eligible:bool,dt:fl
 	for i in range(21):host.recovery._write(f,i,host.recovery._p(f,i)+shift,host.recovery._q(f,i))
 	return f
 # Analytic, length-preserving hip/knee/ankle solver. Targets derive from the current animation.
-func leg_ik(f:PackedFloat32Array,upper:int,target_sole:Vector3,normal:Vector3,weight:float,r:Array)->PackedFloat32Array:
+func leg_ik(f:PackedFloat32Array,upper:int,target_sole:Vector3,normal:Vector3,weight:float,r:Array,knee_bias:Vector3=Vector3.ZERO)->PackedFloat32Array:
 	var foot:int=upper+2
 	var hip:Vector3=joint(f,upper,r);var knee:Vector3=joint(f,upper+1,r);var ankle:Vector3=joint(f,foot,r)
 	var l1:float=hip.distance_to(knee);var l2:float=knee.distance_to(ankle)
@@ -405,7 +405,8 @@ func leg_ik(f:PackedFloat32Array,upper:int,target_sole:Vector3,normal:Vector3,we
 	var target:Vector3=ankle+delta;var axis:Vector3=(target-hip).normalized()
 	if axis.length_squared()<0.001:return f
 	var reach:float=clampf(target.distance_to(hip),absf(l1-l2)+0.008,l1+l2-0.008)
-	var bend:Vector3=knee-hip; bend=(bend-axis*bend.dot(axis)).normalized()
+	var bend:Vector3=native(knee_bias) if knee_bias.length_squared()>0.001 else knee-hip
+	bend=(bend-axis*bend.dot(axis)).normalized()
 	if bend.length_squared()<0.001:
 		bend=native(Vector3(sin(core.yaw),0,cos(core.yaw)));bend=(bend-axis*bend.dot(axis)).normalized()
 	if bend.length_squared()<0.001:return f
@@ -783,6 +784,90 @@ func gta_punch_tick(f:PackedFloat32Array,dt:float,allowed:bool)->PackedFloat32Ar
 		out=strike_contact(actor,previous_pose,out,dt,"PUNCH")
 		gta_strike.hit=bool(emotes.action.get("hit",false));emotes.action.clear()
 	return out
+# Full-body ledge animation. All edits are local to the existing animated pose;
+# joint lengths and native solver handoff are preserved by the same IK/FK helpers.
+func parkour_pose(f:PackedFloat32Array,out:Dictionary)->PackedFloat32Array:
+	var stage:String=str(out.get("mode",""))
+	var attached:bool=bool(out.get("attached",false))
+	var hands:Array=out.get("palms",[])
+	var grip:float=clampf(float(out.get("hand_weight",0.0)),0.0,1.0)
+	if not attached and (hands.size()!=2 or grip<=0.05 or stage not in ["Air","Catch"]):return f
+	if attached and stage not in ["Catch","Hang","Mantle","Settle"]:return f
+	var rig:Array=host.agents[actor]["rig"]
+	var rt=host.runtime;var r=host.recovery
+	var forward:Vector3=out.get("parkour_forward",Vector3(sin(core.yaw),0,cos(core.yaw)))
+	if not attached and hands.size()==2:
+		var midpoint:Vector3=(Vector3(hands[0])+Vector3(hands[1]))*0.5
+		var toward:Vector3=midpoint-world(r._p(f,0));toward.y=0.0
+		if toward.length_squared()>0.001:forward=toward.normalized()
+	var side:Vector3=Vector3.UP.cross(forward).normalized()
+	if side.length_squared()<0.001:return f
+	var phase:float=clampf(float(out.get("parkour_phase",0.0)),0.0,1.0)
+	var elapsed:float=float(out.get("parkour_age",0.0))
+	var anchor:Vector3=out.get("parkour_anchor",feet)
+	var landing:Vector3=out.get("parkour_landing",feet)
+	var w:float=1.0 if attached else grip
+	if attached and stage=="Catch":w=smoothstep(0.0,0.82,phase)
+	if stage=="Settle":w=1.0-smoothstep(0.0,1.0,phase)
+	var pull:float=smoothstep(0.06,0.50,phase) if stage=="Mantle" else 0.0
+	var press:float=smoothstep(0.34,0.70,phase)*(1.0-smoothstep(0.82,1.0,phase)) if stage=="Mantle" else 0.0
+	var crouch:float=smoothstep(0.31,0.70,phase)*(1.0-smoothstep(0.90,1.0,phase)) if stage=="Mantle" else 0.0
+	# Pelvis weight shift, spinal flexion and counter-rotation of the head.
+	var lean:float=(0.12 if attached else 0.22)+0.24*pull+0.46*press
+	var asym:float=0.10*sin(phase*PI) if stage=="Mantle" else 0.025*sin(elapsed*2.2)
+	var hip_shift:Vector3=(-forward*0.045+side*asym-Vector3.UP*(0.05+0.37*crouch))*w
+	if attached:
+		for i in range(21):r._write(f,i,r._p(f,i)+native(hip_shift),r._q(f,i))
+		f=subtree(f,0,Quaternion(native(side),(0.06+0.18*pull)*w),rig)
+	for spine in [7,8,9,10]:
+		var q:Quaternion=Quaternion(native(side),lean*w*0.25)*Quaternion(Vector3.BACK,asym*w*0.25)
+		f=subtree(f,spine,q.normalized(),rig)
+	f=subtree(f,12,Quaternion(native(side),-lean*w*0.50),rig)
+	# Bend both legs during reach/catch; one leg leads over the edge before the other.
+	for upper in [1,4]:
+		var foot:int=upper+2
+		if rt.is_severed(actor,upper) or rt.is_severed(actor,foot):continue
+		var lateral:float=1.0 if (world(joint(f,upper,rig))-world(r._p(f,0))).dot(side)>0.0 else -1.0
+		var lead:bool=lateral>0.0
+		var goal:Vector3=sole(f,foot,rig)
+		if attached:
+			var hang_goal:Vector3=feet+side*lateral*0.16+forward*0.14+Vector3.UP*(0.13+(0.09 if lead else 0.0))
+			if stage=="Mantle":
+				var lift:float=smoothstep(0.22 if lead else 0.42,0.49 if lead else 0.70,phase)
+				var over:float=smoothstep(0.51 if lead else 0.67,0.73 if lead else 0.92,phase)
+				var plant:Vector3=landing+side*lateral*0.16+forward*(0.06 if lead else -0.06)+Vector3.UP*0.012
+				var clear_edge:Vector3=anchor-forward*0.18+side*lateral*0.16+Vector3.UP*0.12
+				goal=hang_goal.lerp(clear_edge,lift).lerp(plant,over)
+			elif stage=="Settle":
+				goal=landing+side*lateral*0.16+forward*(0.06 if lead else -0.06)+Vector3.UP*0.012
+			else:
+				goal=hang_goal+Vector3.UP*(0.025*sin(elapsed*2.8+float(upper)))
+		else:
+			goal+=forward*0.08*w+Vector3.UP*(0.10 if lead else 0.06)*w
+		f=leg_ik(f,upper,goal,Vector3.UP,w,rig,forward+side*lateral*0.12)
+	# Reach with clavicles and elbows, then pin the palms at the surface.
+	# The hand contact is solved after the spine and legs so the body cannot drag it away.
+	for k in range(2):
+		var upper:int=14 if k==0 else 18
+		if rt.is_severed(actor,upper) or rt.is_severed(actor,upper+2):continue
+		var sign_value:float=1.0 if k==0 else -1.0
+		var clavicle:int=upper-1
+		var shrug:float=(0.15+0.12*(1.0-pull))*grip
+		f=subtree(f,clavicle,Quaternion(native(forward),-sign_value*shrug),rig)
+		if hands.size()==2 and grip>0.001:
+			var palm:Vector3=Vector3(hands[k])+Vector3.UP*0.025
+			var current:Vector3=world(r._p(f,upper+2))
+			var goal:Vector3=current.lerp(palm,grip)
+			var palm_axis:Vector3=(forward-Vector3.UP*(0.10+0.65*press)).normalized()
+			f=grip_arm(f,upper,goal,palm_axis,side*sign_value*0.48-Vector3.UP-forward*0.18)
+		elif attached and stage in ["Mantle","Settle"]:
+			# Arms swing forward for balance as the hips move above the feet.
+			var shoulder:Vector3=world(joint(f,upper,rig))
+			var current:Vector3=world(r._p(f,upper+2))
+			var goal:Vector3=shoulder+forward*0.22+side*sign_value*0.10-Vector3.UP*0.32
+			f=arm(f,upper,current.lerp(goal,w),side*sign_value-Vector3.UP)
+	return f
+
 func overlay(f:PackedFloat32Array,armed:bool,attached:bool,palms:Array,hand_weight:float,dt:float)->PackedFloat32Array:
 	var r:Array=host.agents[actor]["rig"]
 	var facing:float=wrapf(core.yaw+PI,-PI,PI)
@@ -883,7 +968,7 @@ func tick(move:Vector2,dt:float)->void:
 	var melee_facing:bool=not armed and (gta_queued or not gta_strike.is_empty() or melee_queued or not melee_action.is_empty() or host.sandbox.fighter_loadout not in ["Fighter","Sheriff"])
 	var reverse:bool=(armed or melee_facing) and move.y< -0.12 and absf(move.y)>=absf(move.x)*0.6
 	var ground:Dictionary=query(feet+Vector3.UP*0.22,feet-Vector3.UP*0.12,0.0)
-	var grounded:bool=not ground.is_empty() and ground.normal.y>0.5 and core.velocity.y<=0.01
+	var grounded:bool=core.ledge.is_empty() and not ground.is_empty() and ground.normal.y>0.5 and core.velocity.y<=0.01
 	if grounded:feet.y=ground.position.y
 	var normal:Vector3=ground.normal if grounded else Vector3.UP
 	var wall:Dictionary=query(feet+Vector3.UP*0.8,feet+Vector3.UP*0.8+direction.normalized()*0.42,0.16) if direction.length_squared()>0.001 else {}
@@ -917,6 +1002,9 @@ func tick(move:Vector2,dt:float)->void:
 	if out.mode=="Air" and core.velocity.y<0 and not out.attached:
 		var landing:Dictionary=query(feet+Vector3.UP*0.02,next-Vector3.UP*0.025,0.0)
 		if not landing.is_empty() and landing.normal.y>0.5:next.y=landing.position.y;core.begin_land()
+	if out.attached and (runtime.is_severed(id,16) or runtime.is_severed(id,20)):
+		core.ledge.clear();core.velocity=Vector3.ZERO;core.reach=0.0;core.cooldown=0.3;core.begin_air(feet,query,false)
+		out.attached=false;out.hand_weight=0.0;out.palms=[];out.mode="Air";out.clip=core.jump_clip;out.time=0.0;out.loop=false;next=feet
 	var motion:Vector3=next-feet
 	if motion.length_squared()>0.000001:
 		var body_hit:Dictionary=query(feet+Vector3.UP*0.75,next+Vector3.UP*0.75,0.16)
@@ -963,7 +1051,7 @@ func tick(move:Vector2,dt:float)->void:
 	var f:=retarget(clip,t,loop,layer,layer_time,layer_weight,channel)
 	if f.size()!=147:interrupt(id);return
 	if core.mode!="Air" and not out.attached:f=recovery._ground_clip(f,feet.y)
-	if not clip.begins_with("GESTURE_") and not out.attached and (channel.is_empty() or armed):f=overlay(f,armed,false,out.palms,out.hand_weight,dt)
+	if not clip.begins_with("GESTURE_") and not out.attached and (channel.is_empty() or armed):f=overlay(f,armed,false,[],0.0,dt)
 	# Lock the procedural hand targets after transition blending, not before it.
 	if clip!=last_clip:
 		blend_pose=previous_pose;clip_blend=0;last_clip=clip
@@ -978,12 +1066,8 @@ func tick(move:Vector2,dt:float)->void:
 		f=blend(shifted,f,smoothstep(0,blend_duration,clip_blend))
 		var rig:Array=host.agents[id]["rig"]
 		for k in range(1,21):host.sandbox.player_tools._reattach(f,f,rig,k,true)
-	if out.attached and out.hand_weight>0.05 and out.palms.size()==2:
-		for k in range(2):
-			var upper:int=14 if k==0 else 18
-			var current_hand:Vector3=world(recovery._p(f,upper+2))
-			f=arm(f,upper,current_hand.lerp(out.palms[k],out.hand_weight),Vector3.DOWN)
-	# Keep jumping, stopping transitions, emotes and climbing exactly as authored.
+	if out.attached or (not armed and float(out.hand_weight)>0.05):f=parkour_pose(f,out)
+	# Normal locomotion remains on its existing authored clips and stance solver.
 	var stride_eligible:bool=grounded and loop and core.mode in ["Walk","Run","Sprint"] and not out.attached and not core.surface_stairs and not core.ground_thin and normal.y>0.90 and core.slide.length()<1.1 and wall.is_empty() and clip_blend>=blend_duration and root_step.length()>0.001
 	f=stabilize_stride(f,root_step,stride_eligible,dt)
 	f=lower_body_ik(f,grounded and not out.attached and core.mode in ["Stand","Walk","Run","Sprint","Land"],normal,root_step,dt)

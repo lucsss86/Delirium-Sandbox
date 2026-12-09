@@ -130,30 +130,37 @@ func step(direction:Vector3,grounded:bool,normal:Vector3,sprint:bool,jump:bool,r
 			ledge.clear();velocity=Vector3.ZERO;reach=0.0;begin_air(feet,query,false);cooldown=0.3
 		else:
 			climb_time+=step_dt
-			var anchor:Vector3=ledge.anchor;var forward:Vector3=ledge.forward;var hang:Vector3=anchor-forward*0.32-Vector3.UP*1.60
+			var anchor:Vector3=ledge.anchor;var forward:Vector3=ledge.forward
+			var landing:Vector3=ledge.landing;var palms:Array=ledge.palms
+			var hang:Vector3=anchor-forward*0.34-Vector3.UP*1.60
 			var target:=hang;var weight:=1.0
+			var stage:String=mode;var progress:float=0.0;var elapsed:float=climb_time
 			yaw=atan2(forward.x,forward.z)
-			match mode:
+			match stage:
 				"Catch":
-					var time:float=minf(0.5,0.22+catch_start.distance_to(hang)*0.18)
-					target=catch_start.lerp(hang,smoothstep(0,time,climb_time))
-					if climb_time>=time:mode="Hang";climb_time=0
+					var time:float=clampf(0.25+catch_start.distance_to(hang)*0.19,0.30,0.58)
+					progress=clampf(climb_time/time,0.0,1.0)
+					target=catch_start.lerp(hang,smoothstep(0.0,1.0,progress))
+					weight=smoothstep(0.0,0.58,progress)
+					if progress>=1.0:mode="Hang";climb_time=0.0
 				"Hang":
-					if climb or jump:mode="Mantle";climb_time=0
+					progress=1.0
+					if climb or jump:mode="Mantle";climb_time=0.0
 				"Mantle":
-					var t:float=clampf(climb_time/1.05,0,1);var raised:Vector3=anchor-forward*0.32+Vector3.UP*0.015
-					target=hang.lerp(raised,smoothstep(0,0.55,t)) if t<0.55 else raised.lerp(ledge.landing,smoothstep(0.55,1,t))
-					weight=1.0-smoothstep(0.50,0.55,t)
-					if t>=1:mode="Settle";climb_time=0
+					progress=clampf(climb_time/1.22,0.0,1.0)
+					# Load the arms, raise the body outside the edge, then shift over the top.
+					var raised:Vector3=anchor-forward*0.34+Vector3.UP*0.015
+					target=hang.lerp(raised,smoothstep(0.03,0.62,progress))
+					target=target.lerp(landing,smoothstep(0.62,0.98,progress))
+					weight=1.0-smoothstep(0.62,0.88,progress)
+					if progress>=1.0:mode="Settle";climb_time=0.0
 				"Settle":
-					target=ledge.landing;weight=0
-					if climb_time>=0.25:mode="Stand";ledge.clear();cooldown=0.3;previous="Stand"
+					progress=clampf(climb_time/0.34,0.0,1.0)
+					target=landing;weight=0.0
+					if progress>=1.0:mode="Stand";ledge.clear();cooldown=0.3;previous="Stand";transition="";speed=0.0
 			velocity=Vector3.ZERO
-			# No original climbing clips are present: use a stock jump pose for suspension,
-			# a live hand lock, and a procedural root path; never label this retail animation.
-			var climb_clip:String=jump_clip if mode in ["Catch","Hang","Mantle"] else "NB_STAND_0_CYC"
-			var climb_sample:float=duration(climb_clip)*0.7 if mode in ["Catch","Hang"] else duration(climb_clip)*lerpf(0.7,1.0,clampf(climb_time/1.05,0,1)) if mode=="Mantle" else clock
-			return {"mode":mode,"velocity":velocity,"clip":climb_clip,"time":climb_sample,"loop":mode=="Settle","root":target,"palms":ledge.get("palms",[]),"hand_weight":weight,"attached":true}
+			# The host uses a dedicated full-body parkour pose layer, not a frozen jump.
+			return {"mode":stage,"velocity":velocity,"clip":"NB_STAND_0_CYC","time":0.0,"loop":false,"root":target,"palms":palms,"hand_weight":weight,"attached":true,"parkour_phase":progress,"parkour_age":elapsed,"parkour_anchor":anchor,"parkour_forward":forward,"parkour_landing":landing}
 	stand_intent_time=stand_intent_time+step_dt if mag>0.01 else 0.0
 	var face:Vector3=-d if reverse else d
 	var a:float=f.signed_angle_to(face,Vector3.UP)
