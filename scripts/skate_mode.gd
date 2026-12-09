@@ -228,6 +228,27 @@ func _asset_snapshot()->Array:
 	asset_lock.lock()
 	var result:Array=[asset_done,asset_total,asset_bytes_done,asset_bytes_total,asset_started_ms]
 	asset_lock.unlock();return result
+# The manifest describes the exact Git tree. Older unpacked copies may
+# retain CRLF in these text-only formats. Validate their normalized byte
+# length without relaxing the checks for native binary animation assets.
+func _asset_text_format(name:String)->bool:
+	return name.get_extension().to_lower() in ["xml","shk","cfg","pat","lua"]
+func _asset_bytes_valid(name:String,bytes:PackedByteArray,expected:int)->bool:
+	if bytes.size()==expected:return true
+	if bytes.size()<expected or not _asset_text_format(name):return false
+	var normalized:int=bytes.size()
+	for i in range(bytes.size()-1):
+		if bytes[i]==13 and bytes[i+1]==10:normalized-=1
+	return normalized==expected
+func _asset_file_valid(path:String,name:String,expected:int)->bool:
+	var check:=FileAccess.open(path,FileAccess.READ)
+	if check==null:return false
+	var length:int=check.get_length()
+	var valid:bool=length==expected
+	if not valid and length>expected and _asset_text_format(name):
+		valid=_asset_bytes_valid(name,check.get_buffer(length),expected)
+	check.close()
+	return valid
 func _prepare_asset_root()->Dictionary:
 	# No scene tree or native objects touched on this thread. Editor data is read in place;
 	# exported APK data is extracted only when missing or the wrong length.
@@ -242,18 +263,21 @@ func _prepare_asset_root()->Dictionary:
 	for rel in parsed:
 		var name:String=str(rel)
 		if name.contains("..") or name.begins_with("/"):return {"error":"Invalid asset path: "+name}
+		var expected:int=int(parsed[rel])
 		var dst:String=source.path_join(name) if direct else root+name
-		if FileAccess.file_exists(dst):
-			var check:=FileAccess.open(dst,FileAccess.READ)
-			if check!=null and check.get_length()==int(parsed[rel]):
-				_asset_advance(int(parsed[rel]));continue
-		if direct:return {"error":"Missing or invalid unpacked asset: "+name}
-		var bytes:=FileAccess.get_file_as_bytes("res://assets/skate3/"+name)
-		if bytes.size()!=int(parsed[rel]):return {"error":"Missing or invalid bundled asset: "+name}
+		if FileAccess.file_exists(dst) and _asset_file_valid(dst,name,expected):
+			_asset_advance(expected);continue
+		if direct:return {"error":"Missing or invalid unpacked asset: "+name+" (expected "+str(expected)+" normalized bytes)"}
+		var bundled:String="res://assets/skate3/"+name
+		if not FileAccess.file_exists(bundled):return {"error":"Missing bundled asset: "+name}
+		var bytes:=FileAccess.get_file_as_bytes(bundled)
+		if not _asset_bytes_valid(name,bytes,expected):return {"error":"Invalid bundled asset: "+name+" (expected "+str(expected)+" normalized bytes, got "+str(bytes.size())+")"}
 		if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dst.get_base_dir()))!=OK:return {"error":"Cannot create asset folder: "+dst.get_base_dir()}
 		var f:=FileAccess.open(dst,FileAccess.WRITE)
 		if f==null:return {"error":"Cannot write asset: "+name}
-		f.store_buffer(bytes);f.close();_asset_advance(bytes.size())
+		f.store_buffer(bytes);f.close()
+		if not _asset_file_valid(dst,name,expected):return {"error":"Asset extraction verification failed: "+name}
+		_asset_advance(expected)
 	return {"root":source if direct else ProjectSettings.globalize_path(root),"error":""}
 func _append_tri(out:PackedFloat32Array,a:Vector3,b:Vector3,c:Vector3)->void:
 	for p in [a,b,c]:out.append_array(PackedFloat32Array([p.x,p.y,p.z]))
