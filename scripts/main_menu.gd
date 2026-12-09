@@ -203,7 +203,7 @@ func _show_settings_category(group:String)->void:
 	_label(settings_rows,group,22)
 	for spec in settings.GROUPS[group]:
 		_setting(settings_rows,spec)
-	if group=="Graphics":_label(settings_rows,"The same lighting is applied to menu and game. SSAO is available only on Forward+. Contact shadows support mobile Compatibility.",15)
+	if group=="Graphics":_label(settings_rows,"Optional 0.9.3 atmosphere and lighting. Turn it off to restore your existing sandbox graphics. Mobile keeps a single shadow map.",15)
 	if group=="Reactions":
 		_label(settings_rows,"Enhanced awareness / recovery",21)
 		for key in host.awareness_options:
@@ -243,7 +243,7 @@ func _native_flag(on:bool,index:int)->void:
 func _change(key:String,value:Variant)->void:
 	settings.values[key]=value;save_pending=true;save_clock=0.0;_apply_preferences()
 func _apply_preferences()->void:
-	settings.apply(host);hero.refresh();root.get_node("Background").color=settings.background();hero_view.msaa_3d=Viewport.MSAA_4X if bool(settings.values.msaa) else Viewport.MSAA_DISABLED
+	settings.apply(host);hero.refresh();root.get_node("Background").color=settings.background();hero_view.msaa_3d=Viewport.MSAA_4X if bool(settings.graphics_value("msaa")) else Viewport.MSAA_DISABLED
 func _credits()->void:
 	var v:=_scroll(content);_label(v,"DELIRIUM SANDBOX",32);_label(v,"Original Delirium project — PVCPC\nIndependent Godot sandbox adaptation\nNative physics and animation research\nSkate 3 and GTA IV are separate original works. This project is not endorsed by their publishers.",19);_label(v,"Engine: Godot 4\nThird-party licenses and source notes are included in the project archive.",17)
 	if launched:_button(content,"Resume game",_resume)

@@ -3,7 +3,7 @@ extends RefCounted
 const PATH="user://delirium-presentation.cfg"
 const GROUPS={
 	"Graphics": [
-		["ui_blur","Frosted UI background blur",true],
+		["ui_blur","Frosted UI background blur",true], ["playroom_look","Original 0.9.3 Playroom graphics",false],
 		["ambient","Ambient fill",0.46,0.0,1.0,0.01], ["sun","Key light intensity",0.77,0.0,2.0,0.01], ["fill","Fill light intensity",0.17,0.0,0.8,0.01], ["elevation","Sun elevation",48.0,15.0,80.0,1.0], ["azimuth","Sun azimuth",-38.0,-180.0,180.0,1.0],
 		["floor","Floor lightness",0.80,0.35,1.0,0.01], ["background","Background lightness",0.94,0.4,1.0,0.01], ["roughness","Body roughness",0.90,0.1,1.0,0.01], ["specular","Body specular",0.15,0.0,1.0,0.01],
 		["shadows","Projected shadows",true], ["contact","Contact shadows",true], ["shadow_blur","Shadow softness",1.8,0.0,5.0,0.1], ["shadow_bias","Shadow bias",0.045,0.0,0.2,0.005], ["normal_bias","Shadow normal bias",0.35,0.0,2.0,0.05], ["shadow_distance","Shadow distance",24.0,10.0,100.0,1.0], ["contact_opacity","Contact shadow opacity",0.88,0.0,1.0,0.01], ["contact_body","Body contact size",1.0,0.25,2.5,0.05], ["contact_foot","Foot contact size",1.0,0.25,2.5,0.05], ["contact_prop","Prop contact size",1.0,0.25,2.5,0.05], ["contact_fade","Contact height fade",1.0,0.1,2.0,0.05], ["contact_offset","Contact shadow offset",1.0,0.0,2.0,0.05], ["contact_height","Contact height range",1.0,0.25,2.0,0.05], ["grid","Floor grid",true],["clouds","Sky cloud coverage",0.55,0.0,1.0,0.01],["outdoor_sky","Blue gradient sky",true], ["fog","Distance fog",false], ["ssao","Screen-space ambient occlusion",true], ["msaa","4x MSAA",false], ["render_scale","3D resolution scale",1.0,0.6,1.0,0.05], ["fps","Frame limit",60.0,30.0,120.0,15.0], ["vsync","VSync",true]],
@@ -14,6 +14,8 @@ const GROUPS={
 	"Gameplay": [["blood_enabled","Blood effects",true],["voxel_enabled","Voxel damage",true],["damage_mode","Damage enabled",true],["gun_two_hands","Two-handed weapons",true],["gun_aim_strength","Weapon aim strength",0.94,0.0,1.0,0.01],["combat_pace","Combat animation pace",2.0,0.8,3.5,0.05],["shot_force","Shot impulse",140.0,10.0,800.0,5.0],["reduced_shot_force","Reduced native shot force",false],["fire_voxel","Voxel fire",true],["fire_smoke","Fire smoke",true],["fire_radius","Fire radius",1.2,0.2,1.5,0.05],["fire_duration","Burn time",6.0,2.0,30.0,0.5]],
 	"Audio": [["master_volume","Master volume",1.0,0.0,1.0,0.01],["gun_audio_db","Gun audio (dB)",-12.0,-40.0,0.0,1.0],["voice_enabled","Homer voices",true],["voice_volume","Voice volume (dB)",-12.0,-30.0,0.0,1.0]],
 	"General": [["menu_animation","Menu entrance animations",true],["homer_animation","Menu Homer wave",true]]}
+# Original Playroom 0.9.3 palette and sun; light energy is a Godot approximation.
+const PLAYROOM_DEFAULTS={"ambient":0.12,"sun":0.82,"fill":0.0,"elevation":59.0,"azimuth":56.3,"floor":0.59,"background":0.79,"roughness":0.60,"specular":0.50,"shadows":true,"contact":false,"ssao":false,"shadow_blur":1.0,"shadow_bias":0.12,"normal_bias":1.0,"shadow_distance":18.0,"grid":true,"outdoor_sky":true,"fog":false,"msaa":true}
 var values:Dictionary={}
 var awareness_defaults:Dictionary={}
 var mobile_profile:bool=OS.has_feature("mobile")
@@ -52,6 +54,11 @@ func _init(use_mobile:bool=OS.has_feature("mobile"))->void:
 			for k in {"ambient":[0.46,0.36],"sun":[0.77,0.60],"fill":[0.17,0.14],"shadow_bias":[0.045,0.09],"normal_bias":[0.35,0.65]}:
 				var pair:Array={"ambient":[0.46,0.36],"sun":[0.77,0.60],"fill":[0.17,0.14],"shadow_bias":[0.045,0.09],"normal_bias":[0.35,0.65]}[k]
 				if is_equal_approx(float(values[k]),float(pair[0])):values[k]=pair[1]
+func graphics_value(key:String)->Variant:
+	if bool(values.get("playroom_look",false)) and PLAYROOM_DEFAULTS.has(key):
+		if mobile_profile and key=="msaa":return false
+		return PLAYROOM_DEFAULTS[key]
+	return values.get(key)
 func load_awareness(defaults:Dictionary)->void:
 	awareness_defaults=defaults.duplicate(true)
 	var cfg:=ConfigFile.new();cfg.load(PATH)
@@ -75,46 +82,72 @@ func save()->void:
 	cfg.set_value("meta","mobile_shading_revision",1);cfg.set_value("meta","contact_revision",1);cfg.set_value("meta","outdoor_revision",1);cfg.set_value("meta","shadow_revision",1);cfg.set_value("meta","awareness_revision",1);cfg.save(PATH)
 func get_value(key:String)->Variant:return values.get(key)
 func background()->Color:
-	var x:float=float(values.background)
-	return Color(x*0.97,x*0.99,x,1.0)
+	var x:float=float(graphics_value("background"))
+	return Color(x-0.01,x,x+0.02,1.0) if bool(graphics_value("playroom_look")) else Color(x*0.97,x*0.99,x,1.0)
 func floor_color()->Color:
-	var x:float=float(values.floor)
-	return Color(x*0.99,x,x*1.015,1.0)
+	var x:float=float(graphics_value("floor"))
+	return Color(x-0.01,x,x+0.02,1.0) if bool(graphics_value("playroom_look")) else Color(x*0.99,x,x*1.015,1.0)
 func material(mat:StandardMaterial3D)->void:
-	mat.roughness=float(values.roughness);mat.metallic=0.0;mat.metallic_specular=float(values.specular)
+	mat.roughness=float(graphics_value("roughness"));mat.metallic=0.0;mat.metallic_specular=float(graphics_value("specular"))
 func lighting(env:Environment,key:DirectionalLight3D,fill:DirectionalLight3D,floor_mat:StandardMaterial3D)->void:
 	env.background_color=background()
-	if bool(values.outdoor_sky):
-		if env.sky==null or not env.sky.sky_material is ShaderMaterial:
+	var playroom:bool=bool(graphics_value("playroom_look"))
+	if bool(graphics_value("outdoor_sky")) and playroom:
+		if env.sky==null or not env.sky.sky_material is ShaderMaterial or env.sky.sky_material.shader!=preload("res://assets/showcase/playroom_sky.gdshader"):
+			var physical:=ShaderMaterial.new();physical.shader=preload("res://assets/showcase/playroom_sky.gdshader")
+			var sky:=Sky.new();sky.radiance_size=Sky.RADIANCE_SIZE_128;sky.sky_material=physical;env.sky=sky
+		env.background_mode=Environment.BG_SKY
+	elif bool(graphics_value("outdoor_sky")):
+		if env.sky==null or not env.sky.sky_material is ShaderMaterial or env.sky.sky_material.shader!=preload("res://assets/showcase/outdoor_sky.gdshader"):
 			var sky:=Sky.new();var new_material:=ShaderMaterial.new();new_material.shader=preload("res://assets/showcase/outdoor_sky.gdshader");sky.sky_material=new_material;env.sky=sky
 		var sky_mat:ShaderMaterial=env.sky.sky_material
-		sky_mat.set_shader_parameter("clouds",float(values.clouds));var tone:float=float(values.background)/0.94
+		sky_mat.set_shader_parameter("clouds",float(graphics_value("clouds")));var tone:float=float(graphics_value("background"))/0.94
 		sky_mat.set_shader_parameter("horizon",Color(0.81*tone,0.88*tone,0.93*tone,1.0))
 		env.background_mode=Environment.BG_SKY
 	else:env.background_mode=Environment.BG_COLOR
-	env.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;env.ambient_light_color=Color(0.90,0.94,1.0);env.ambient_light_energy=float(values.ambient)
-	env.fog_enabled=bool(values.fog);env.fog_light_color=background();env.fog_density=0.008
-	env.ssao_enabled=bool(values.ssao) and RenderingServer.get_current_rendering_method()=="forward_plus"
+	env.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;env.ambient_light_color=Color(0.85,0.90,1.0) if playroom else Color(0.90,0.94,1.0);env.ambient_light_energy=float(graphics_value("ambient"))
+	env.ambient_light_sky_contribution=0.0 if playroom else 1.0
+	env.fog_enabled=bool(graphics_value("fog"));env.fog_light_color=background();env.fog_density=0.008
+	env.ssao_enabled=bool(graphics_value("ssao")) and RenderingServer.get_current_rendering_method()=="forward_plus"
 	env.ssao_radius=0.40;env.ssao_intensity=0.85
-	key.rotation_degrees=Vector3(-float(values.elevation),float(values.azimuth),0);key.light_color=Color(1.0,0.98,0.96);key.light_energy=float(values.sun)
-	key.shadow_enabled=bool(values.shadows);key.shadow_blur=float(values.shadow_blur);key.shadow_bias=float(values.shadow_bias);key.shadow_normal_bias=float(values.normal_bias);key.directional_shadow_max_distance=float(values.shadow_distance)
+	key.rotation_degrees=Vector3(-float(graphics_value("elevation")),float(graphics_value("azimuth")),0);key.light_color=Color.WHITE if playroom else Color(1.0,0.98,0.96);key.light_energy=float(graphics_value("sun"))
+	key.shadow_enabled=bool(graphics_value("shadows"));key.shadow_blur=float(graphics_value("shadow_blur"));key.shadow_bias=float(graphics_value("shadow_bias"));key.shadow_normal_bias=float(graphics_value("normal_bias"));key.directional_shadow_max_distance=float(graphics_value("shadow_distance"))
 	# A single stable shadow projection removes cascade seams and a second
 	# shadow draw pass. Keep the range slider for larger custom maps.
+	key.shadow_opacity=1.0
+	key.light_angular_distance=0.0
 	key.directional_shadow_mode=DirectionalLight3D.SHADOW_ORTHOGONAL
 	key.directional_shadow_fade_start=0.85
-	fill.rotation_degrees=Vector3(-25,135,0);fill.light_color=Color(0.82,0.90,1.0);fill.light_energy=float(values.fill)
-	floor_mat.albedo_color=floor_color();floor_mat.roughness=0.98;floor_mat.metallic_specular=0.08
-func apply(host)->void:
-	GlassUI.set_blur_enabled(bool(values.ui_blur))
+	fill.rotation_degrees=Vector3(-25,135,0);fill.light_color=Color(0.82,0.90,1.0);fill.light_energy=float(graphics_value("fill"))
+	floor_mat.albedo_color=floor_color();floor_mat.roughness=1.0 if playroom else 0.98;floor_mat.metallic_specular=0.5 if playroom else 0.08
+func style_world(host)->void:
+	var playroom:bool=bool(graphics_value("playroom_look"))
+	if is_instance_valid(host.grid_visual):
+		var grid:ShaderMaterial=host.grid_visual.material_override
+		grid.set_shader_parameter("spacing",0.5 if playroom else 1.0)
+		grid.set_shader_parameter("half_extent",10.0 if playroom else 50.0)
+		grid.set_shader_parameter("line_color",Color(0.35,0.36,0.40,0.35) if playroom else Color(0.52,0.56,0.60,0.65))
+	for entry in host.static_boxes:
+		var node:Node3D=entry["node"]
+		if not is_instance_valid(node) or node.get_child_count()<2:continue
+		var mesh:=node.get_child(1) as MeshInstance3D
+		if mesh!=null and mesh.has_meta("playroom_block"):
+			mesh.material_override=mesh.get_meta("playroom_block" if playroom else "sandbox_block")
+func apply_graphics(host)->void:
+	GlassUI.set_blur_enabled(bool(graphics_value("ui_blur")))
 	lighting(host.environment,host.key_light,host.fill_light,host.floor_material)
+	style_world(host)
 	material(host.material_body)
-	host.body_shader_overrides["roughness"]=float(values.roughness);host.body_shader_overrides["metallic_specular"]=float(values.specular)
+	host.body_shader_overrides["roughness"]=float(graphics_value("roughness"));host.body_shader_overrides["metallic_specular"]=float(graphics_value("specular"))
 	for id in host.agents:host._apply_body_palette(id)
-	host.shadows=bool(values.shadows);host.contact_shadows=bool(values.contact);host.contact_shadow_opacity=float(values.contact_opacity)
-	host.contact_shadow_body_size=float(values.contact_body);host.contact_shadow_foot_size=float(values.contact_foot);host.contact_shadow_prop_size=float(values.contact_prop)
-	host.contact_shadow_fade=float(values.contact_fade);host.contact_shadow_offset=float(values.contact_offset);host.contact_shadow_height=float(values.contact_height)
-	host.show_grid=bool(values.grid);host.grid_visual.visible=host.show_grid and host.stage not in ["Living City XXL","Radical Skate Park XL","Construct Complex XL"];host._refresh_contact_tuning();host._set_screen_ao(bool(values.ssao),mobile_profile)
-	host.render_scale=float(values.render_scale);host.render_view.msaa_3d=Viewport.MSAA_4X if bool(values.msaa) else Viewport.MSAA_DISABLED;host._resize_render()
+	host.shadows=bool(graphics_value("shadows"));host.contact_shadows=bool(graphics_value("contact"));host.contact_shadow_opacity=float(graphics_value("contact_opacity"))
+	host.contact_shadow_body_size=float(graphics_value("contact_body"));host.contact_shadow_foot_size=float(graphics_value("contact_foot"));host.contact_shadow_prop_size=float(graphics_value("contact_prop"))
+	host.contact_shadow_fade=float(graphics_value("contact_fade"));host.contact_shadow_offset=float(graphics_value("contact_offset"));host.contact_shadow_height=float(graphics_value("contact_height"))
+	host.show_grid=bool(graphics_value("grid"));host.grid_visual.visible=host.show_grid and host.stage not in ["Living City XXL","Radical Skate Park XL","Construct Complex XL"];host._refresh_contact_tuning();host._set_screen_ao(bool(graphics_value("ssao")),mobile_profile)
+	host.render_scale=float(graphics_value("render_scale"));host.render_view.msaa_3d=Viewport.MSAA_4X if bool(graphics_value("msaa")) else Viewport.MSAA_DISABLED;host._resize_render()
+	if is_instance_valid(host.playroom_graphics_toggle):host.playroom_graphics_toggle.set_pressed_no_signal(bool(values.playroom_look))
+func apply(host)->void:
+	apply_graphics(host)
 	Engine.max_fps=int(values.fps);DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if bool(values.vsync) else DisplayServer.VSYNC_DISABLED)
 	AudioServer.set_bus_volume_db(0,linear_to_db(maxf(0.0001,float(values.master_volume))));AudioServer.set_bus_mute(0,float(values.master_volume)<=0.0)
 	for group in ["Controls","Physics","Reactions","Gameplay","Audio"]:
