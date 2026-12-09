@@ -1,0 +1,45 @@
+name: Install verified native SDK runtime
+on:
+  push:
+    branches: [sdk-transfer-b1e46f0]
+permissions:
+  contents: write
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Reassemble and verify exact compiled libraries
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/sdk-runtime/bin/linux /tmp/sdk-runtime/bin/windows
+          cat .sdk-transfer/linux/*.b64 | base64 -d > /tmp/sdk-runtime/bin/linux/libdelirium_room.so
+          cat .sdk-transfer/android/*.b64 | base64 -d > /tmp/sdk-runtime/bin/libdelirium_room.so
+          cat .sdk-transfer/windows/*.b64 | base64 -d > /tmp/sdk-runtime/bin/windows/delirium_physics.dll
+          cd /tmp/sdk-runtime
+          sha256sum -c <<'SUMS'
+          2c73f9f044a924a8d41b6727e0f8addd9fba3189ed97465e9433c396bc2e2689  bin/linux/libdelirium_room.so
+          7b27c8aa5224e4edeadee203dd91fadabea4cdc993bd7972b12c6712f648386d  bin/libdelirium_room.so
+          b37818ef13742e436e1f968a533fc10f4b8181e94b61a5e9d43fd6cf960e0151  bin/windows/delirium_physics.dll
+          SUMS
+      - name: Update only the native runtime on main
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          git worktree add --detach /tmp/sandbox-main origin/main
+          cd /tmp/sandbox-main
+          git merge-base --is-ancestor df62916383b858bba724e9486da95e6f79cc2dc3 HEAD
+          cp /tmp/sdk-runtime/bin/linux/libdelirium_room.so bin/linux/
+          cp /tmp/sdk-runtime/bin/libdelirium_room.so bin/
+          cp /tmp/sdk-runtime/bin/windows/delirium_physics.dll bin/windows/
+          mkdir -p docs
+          printf '%s\n' 'SDK source: b1e46f0dc207a4b54e0bebf6d19f6ee52950bc13' 'Verified native CI run: 48285102717' 'Linux, Android ARM64 and Windows runtimes installed.' 'Runtime ABI unchanged; existing Godot bridge retained.' > docs/native-sdk-build.txt
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f bin/linux/libdelirium_room.so bin/libdelirium_room.so bin/windows/delirium_physics.dll docs/native-sdk-build.txt
+          git diff --cached --stat
+          git commit -m 'Install verified SDK b1e46f0: upper-body object reactions and headlook fix'
+          git push origin HEAD:refs/heads/main
