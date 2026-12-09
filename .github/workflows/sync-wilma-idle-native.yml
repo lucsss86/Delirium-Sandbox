@@ -1,0 +1,38 @@
+name: Sync verified Wilma idle and native reactions
+on:
+  push:
+    branches: [sync-wilma-idle-native-a8c2734]
+permissions:
+  contents: write
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify and install
+        run: |
+          cat .sandbox-sync/*.part >/tmp/sandbox-update.zip
+          echo '1911d19c2a1916dfc154ca275a29fa1d2787fb91b01489670085364f29b4905b  /tmp/sandbox-update.zip' | sha256sum -c -
+          unzip -tq /tmp/sandbox-update.zip
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "7f9b4b40e759eadd26cdbeaacd27528de5cc8536"
+          git worktree add --detach /tmp/sandbox-main origin/main
+          cd /tmp/sandbox-main
+          python3 - <<'PY'
+          import zipfile, pathlib, subprocess
+          with zipfile.ZipFile('/tmp/sandbox-update.zip') as z:
+              for n in z.namelist():
+                  p=pathlib.PurePosixPath(n)
+                  assert not p.is_absolute() and '..' not in p.parts and '.git' not in p.parts
+                  z.extract(n,'.')
+                  subprocess.run(['git','add','-f','--',n],check=True)
+          PY
+          python3 tools/check_native_abi.py
+          sha256sum -c tests/wilma_gaze_update_results/runtime-sha256.txt
+          git diff --cached --check -- ':!*.log' ':!*.json' ':!*.import' ':!*.uid'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Add Wilma feminine idle and native wall/gaze/reach reactions'
+          git push origin HEAD:refs/heads/main
