@@ -2,11 +2,13 @@
 
 <img src="assets/delirium-icon.png" width="100" alt="Delirium logo">
 
-# Delirium Sandbox
+# PhoriaSB - Delirium Sandbox
 
-**A little sandbox about physics, Euphoria, and random bs.**
+**A little sandbox about physics, Euphoria ragdolls, and random bs.**
 
-A lightweight Godot playground powered by **Open Delirium++** — our modified native Delirium 0.9.3 SDK.
+A lightweight Godot playground powered by **Open Delirium++** — our modified native Delirium 0.9.3 SDK. 
+
+so,to resume it! - It is a reconstruction of the iconic and fun.. Euphoria Dynamic Motion Synthesis, from the GTA IV files, but with stand-in numbers and no need for the game, integrated into a sandbox to play around!
 
 [Explore the SDK](https://github.com/lucsss86/Open-Delirium-PlusPlus) · [Upstream Delirium](https://github.com/PVCPC/delirium-physics) · [Controls](#getting-started) · [My story](#how-did-i-even-get-here)
 
@@ -18,7 +20,7 @@ This started as a physics experiment and somehow became a whole game. Delirium S
 
 ## The good stuff
 
-### Playroom & Physical Homer
+### Upgraded Playroom & Physical Homer
 
 <!-- showcase:fred -->
 
@@ -27,9 +29,9 @@ This started as a physics experiment and somehow became a whole game. Delirium S
 [MP4 clip](docs/showcase/fred.mp4)
 
 
-The classic playground. Push, pull, throw, grab, freeze and experiment with native balance, stepping, bracing, recovery and reactions. Spawn different bodies, tune their behavior, and see how they handle the exact same situation differently.
+The classic playroom. Push, pull, throw, grab, freeze and experiment with native balance, stepping, bracing, recovery and reactions. Spawn different bodies, tune their behavior, and see how they handle the exact same situation differently.
 
-**Meet Fred.** Turn on the Fred checkbox in either spawnmenu and new Homers use the periwinkle-blue Fred model. Teams can recolor him; underneath the skin, the same 21-body physical rig is doing the work.
+**Meet Fred.** Toggle the model in either spawnmenu(in the models category) and new Homers use the periwinkle-blue Fred model. Teams can recolor him; underneath the skin, the same 21-body physical rig is doing the work.
 
 ### Player Sandbox
 
