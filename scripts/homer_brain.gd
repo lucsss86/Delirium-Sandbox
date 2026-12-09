@@ -1444,6 +1444,7 @@ func tick(dt:float,player_move:Vector2)->void:
 			_manual_tick(id,dt)
 			if sandbox.equipped=="Fists" and not manual_active.has(id):Fighters.ready_pose(self,id,sandbox.fighter_loadout,host.runtime.part_frames(id))
 			continue
+		if host.click_walk_id==id:continue # explicit Walk Here owns movement, not autonomous AI
 		if not sandbox.ai_enabled:
 			living.motion.clear_physical(id)
 			living.motion.release(id)

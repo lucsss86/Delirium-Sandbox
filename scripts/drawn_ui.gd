@@ -14,11 +14,12 @@ var rail_width:=80.0
 var header_height:=40.0
 var tab_height:=170.0
 var long_press_seconds:=0.48
-const TOOL_RECTS={"Push":Rect2(0,27,70,69),"Shoot":Rect2(0,96,75,69),"Grab":Rect2(0,165,75,67),"Spawn":Rect2(0,232,75,68),"Walk":Rect2(0,300,75,65),"Look":Rect2(0,365,75,67),"Remove":Rect2(0,433,70,66)}
+const TOOL_RECTS={"Push":Rect2(0,27,70,69),"Shoot":Rect2(0,96,75,69),"Grab":Rect2(0,165,75,67),"Spawn":Rect2(0,232,75,68),"Walk":Rect2(0,300,75,65),"Look":Rect2(0,365,75,67),"Remove":Rect2(0,433,70,59),"Body Parts":Rect2(0,492,75,59)}
 const TAB_Y=[554.0,594.0,632.0,672.0]
 const TAB_H=[36.0,36.0,37.0,37.0]
 func _init(studio)->void:host=studio
 func _art(name:String)->Texture2D:
+	if name=="Body Parts":return preload("res://assets/ui/polished/exact_BodyParts.svg")
 	return load("res://assets/ui/polished/exact_"+name+".png") as Texture2D
 func _feedback(b:Button)->void:
 	if is_instance_valid(click_audio):
@@ -65,6 +66,7 @@ func _toggle(name:String)->void:
 	refresh()
 func _tool(name:String)->void:
 	if name=="Spawn":_toggle("Spawn");return
+	if name=="Body Parts":_toggle("Body Parts");return
 	if name=="Shoot":host.floating_aim=true
 	host._set_tool(name)
 func _more()->void:
@@ -74,8 +76,8 @@ func build(root:Control)->void:
 	click_audio=AudioStreamPlayer.new();click_audio.stream=preload("res://assets/sfx/ui_soft_click.wav");click_audio.volume_db=-18;host.add_child(click_audio)
 	overlay=Control.new();overlay.mouse_filter=Control.MOUSE_FILTER_IGNORE;root.add_child(overlay);overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for name in TOOL_RECTS:
-		var tuning:String={"Push":"Push tuning","Shoot":"Gun tuning","Grab":"Grab tuning"}.get(name,"")
-		var label:String={"Walk":"Walk to click","Look":"Look at click","Remove":"Remove clicked","Spawn":"Spawn menu","Shoot":"Gun / shoot"}.get(name,name)
+		var tuning:String={"Push":"Push tuning","Shoot":"Gun tuning","Grab":"Grab tuning","Body Parts":"Body Parts"}.get(name,"")
+		var label:String={"Walk":"Walk Here","Look":"Look at click","Remove":"Remove clicked","Spawn":"Spawn menu","Shoot":"Gun / shoot"}.get(name,name)
 		rail_buttons[name]=_button(label,name,_tool.bind(name),tuning)
 		UI.tool_style(rail_buttons[name]);GlassUI.tool_button(rail_buttons[name],name)
 	controls["Menu"]=_button("Menu","Menu",_toggle.bind("Quick controls"))

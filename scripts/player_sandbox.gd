@@ -533,6 +533,7 @@ func tick(dt:float,move:Vector2)->void:
 	if reevaluate:ai_clock=0.0
 	for id in studio.agents.keys():
 		if studio._skate_owns(id):continue
+		if studio.click_walk_id==id and id!=hero:continue
 		if not roles.has(id) or studio.agents[id].has("lan_guest"):continue
 		if studio.session_mode==5 and id==hero:
 			if brain.restrained.has(id):

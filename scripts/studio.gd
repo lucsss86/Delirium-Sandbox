@@ -1249,8 +1249,9 @@ func _physics_process(delta:float) -> void:
 				if player_mode and sandbox!=null:sandbox.tick(1.0/60.0,Vector2.ZERO)
 				else:runtime.walk(selected,0.0,0.0,yaw)
 			elif player_mode and sandbox!=null:
+				if click_walk_id==sandbox.hero:move=_click_walk_input(move)
 				sandbox.tick(1.0/60.0,move)
-			elif recovery != null and not recovery.rising(selected) and not recovery.shot_locked(selected) and (sandbox==null or not sandbox.brain.physical(selected)):
+			elif click_walk_id!=selected and recovery != null and not recovery.rising(selected) and not recovery.shot_locked(selected) and (sandbox==null or not sandbox.brain.physical(selected)):
 				_set_native_move(selected,move,yaw,3.75 if PCBindings.down("sprint") else 2.35)
 				if _native_wants_control(selected):pass
 				else:_walk_actor(selected,move,yaw,1.0/60.0,drag_id==selected,PCBindings.down("sprint") or (sandbox!=null and sandbox.sprint))
@@ -1454,7 +1455,7 @@ func _unhandled_input(event:InputEvent) -> void:
 				"throw":sandbox.throw_held()
 				"unfreeze_all":sandbox.unfreeze_all()
 				"reload":
-					if sandbox.equipped=="Toolgun":_open_named("Complex Mechanisms")
+					if sandbox.equipped=="Toolgun":_open_named("Body Parts" if tool in ["Attach Body Part","Spawn Body Part"] else "Complex Mechanisms")
 					else:sandbox.reload_weapon()
 				"attack":sandbox.player_attack(false)
 				"guard":sandbox.player_special("Box guard")
@@ -1694,7 +1695,7 @@ func _touch_action(name:String)->void:
 		"Undo":_undo_spawn()
 		"Unfreeze":_freeze_target(false)
 		"Reload":
-			if sandbox!=null and sandbox.equipped=="Toolgun":_open_named("Complex Mechanisms")
+			if sandbox!=null and sandbox.equipped=="Toolgun":_open_named("Body Parts" if tool in ["Attach Body Part","Spawn Body Part"] else "Complex Mechanisms")
 			elif sandbox!=null:sandbox.reload_weapon()
 		"Attack":_player_attack()
 		"Ride":
@@ -1932,9 +1933,11 @@ func _pick_pointer(from:Vector3,direction:Vector3) -> void:
 	if tool in ["Attach Body Part","Spawn Body Part"] and body_parts_tool!=null:
 		if lan!=null and (lan.ready_for_clients or lan.world_ready):_set_status("Body parts are local-only");return
 		if tool=="Attach Body Part":
-			if best_id>=0 and (object_hit.is_empty() or closest<=from.distance_to(object_hit.position)):
+			if not object_hit.is_empty() and object_hit.collider is RigidBody3D and object_hit.collider.has_meta("euphoria_part") and from.distance_to(object_hit.position)<closest:
+				body_parts_tool.attach_to_body(object_hit.collider,object_hit.position,direction)
+			elif best_id>=0 and (object_hit.is_empty() or closest<=from.distance_to(object_hit.position)):
 				body_parts_tool.attach(best_id,best_part,point,direction)
-			else:_set_status("Aim at a Homer limb")
+			else:_set_status("Aim at a Homer or an extra body part")
 		else:body_parts_tool.spawn_loose(object_hit.get("position",from+direction*4.0))
 		return
 	if tool=="Complex Mechanisms" and mechanisms!=null:
@@ -1947,7 +1950,7 @@ func _pick_pointer(from:Vector3,direction:Vector3) -> void:
 	if not object_hit.is_empty() and object_hit["collider"] is StaticBody3D:
 		picked_floor = object_hit["position"]
 		has_floor_point = true
-	if player_mode and sandbox!=null and sandbox.player_tools.equipped() and not object_hit.is_empty() and from.distance_to(object_hit["position"])<closest and object_hit["collider"] is StaticBody3D:return
+	if tool not in ["Walk","Look"] and player_mode and sandbox!=null and sandbox.player_tools.equipped() and not object_hit.is_empty() and from.distance_to(object_hit["position"])<closest and object_hit["collider"] is StaticBody3D:return
 	if best_id>=0 and _skate_owns(best_id) and tool in ["Grab","Push","Shoot","Melee","Blast"]:skate.bail("sandbox interaction")
 	if best_id>=0 and offboard_sandbox!=null and tool in ["Grab","Push","Shoot","Melee","Blast"]:offboard_sandbox.interrupt(best_id)
 	if tool=="Shoot" and sandbox!=null:
@@ -1958,7 +1961,8 @@ func _pick_pointer(from:Vector3,direction:Vector3) -> void:
 		if agents.has(selected):
 			if tool=="Look":runtime.look_at(selected,where)
 			elif not object_hit.is_empty() or best_id>=0:
-				click_walk_id=selected;click_walk_point=where
+				_cancel_click_walk();click_walk_id=selected;click_walk_point=where
+				_set_status("Walk Here: destination selected")
 		return
 	if tool=="Remove":
 		if not object_hit.is_empty() and object_hit["collider"] is RigidBody3D and from.distance_to(object_hit["position"])<closest:
@@ -2910,11 +2914,11 @@ func _build_ui() -> void:
 	var interact := _tab("Interact")
 	_button(interact,"Complex Mechanisms / toolgun",_open_named.bind("Complex Mechanisms"))
 	body_parts_tool=preload("res://scripts/body_parts_tool.gd").new(self)
-	body_parts_tool.build(interact)
+	body_parts_tool.build(_tab("Body Parts"))
 	_info(interact,"PC: F2 toggles free cursor. Customize all gameplay keys in Main Menu > Settings > PC Bindings.")
 	_heading(interact,"TOUCH / LEFT CLICK")
 	var tg := GridContainer.new(); tg.columns=2; interact.add_child(tg)
-	for name in ["Grab","Push","Shoot","Melee","Blast","Look","Place","Camera"]: _button(tg,name,_set_tool.bind(name))
+	for name in ["Grab","Push","Shoot","Melee","Blast","Walk","Look","Place","Camera"]: _button(tg,name,_set_tool.bind(name))
 	_button(interact,"Gun tuning",_open_named.bind("Gun tuning"))
 	_button(interact,"Grab tuning",_open_named.bind("Grab tuning"))
 	_button(interact,"Push tuning",_open_named.bind("Push tuning"))
@@ -4239,14 +4243,25 @@ func _cancel_click_walk()->void:
 	if runtime!=null and agents.has(click_walk_id):runtime.walk(click_walk_id,0.0,0.0,yaw)
 	click_walk_id=-1;click_walk_point=Vector3.INF
 
+func _click_walk_input(manual:Vector2)->Vector2:
+	if click_walk_id<0:return manual
+	if manual.length()>0.1 or not agents.has(click_walk_id) or click_walk_id!=selected or runtime.is_dead(click_walk_id):
+		_cancel_click_walk();return manual
+	var delta:Vector3=click_walk_point-runtime.center(click_walk_id);delta.y=0.0
+	if delta.length()<0.45:_cancel_click_walk();return Vector2.ZERO
+	if _awareness_busy(click_walk_id) or recovery.shot_locked(click_walk_id) or recovery.rising(click_walk_id) or recovery.frozen.has(click_walk_id) or drag_id==click_walk_id:return Vector2.ZERO
+	var dir:Vector3=delta.normalized()
+	var forward:=Vector3(-sin(yaw),0,-cos(yaw));var right:=Vector3(cos(yaw),0,-sin(yaw))
+	return Vector2(dir.dot(right),dir.dot(forward))*clampf(delta.length(),0.35,1.0)
+
 func _click_walk_tick(dt:float)->void:
 	if click_walk_id<0:return
-	if session_mode==5:_cancel_click_walk();return
 	var id:int=click_walk_id
 	if not agents.has(id) or runtime.is_dead(id) or id!=selected or free_move or taxi_drive:
 		_cancel_click_walk();return
 	if touch_stick.length()>0.1 or stick.length()>0.1 or PCBindings.down("forward") or PCBindings.down("left") or PCBindings.down("back") or PCBindings.down("right"):
 		_cancel_click_walk();return
+	if player_mode and sandbox!=null and id==sandbox.hero:return # already consumed by the actual player locomotion controller
 	if _awareness_busy(id) or recovery.shot_locked(id) or recovery.rising(id) or recovery.frozen.has(id) or drag_id==id:return
 	var direction:Vector3=click_walk_point-runtime.center(id);direction.y=0.0
 	if direction.length()<0.45:_cancel_click_walk();return
