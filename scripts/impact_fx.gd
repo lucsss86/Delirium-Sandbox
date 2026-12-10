@@ -67,16 +67,25 @@ func emit_blunt(at:Vector3,normal:Vector3,speed:float)->void:
 func track_wound(node:Node3D,point:Vector3,direction:Vector3)->void:
 	if not poly or not enabled or not is_instance_valid(node):return
 	if wounds.size()>=20:wounds.pop_front()
-	wounds.append({"body":weakref(node),"local":node.to_local(point),"dir":node.global_basis.inverse()*direction,"time":4.0,"next":0.10})
+	wounds.append({"body":weakref(node),"local":node.to_local(point),"dir":node.global_basis.inverse()*direction.normalized(),"time":4.0,"next":0.04,"jet":0.72})
 func _drips(dt:float)->void:
 	for i in range(wounds.size()-1,-1,-1):
 		var w:Dictionary=wounds[i];var node:Variant=w.body.get_ref()
 		w.time=float(w.time)-dt;w.next=float(w.next)-dt
 		if not poly or not enabled or w.time<=0.0 or not is_instance_valid(node):wounds.remove_at(i);continue
+		w.jet=maxf(0.0,float(w.get("jet",0.0))-dt)
 		if w.next<=0.0:
-			w.next=0.28+randf()*0.18
-			emit(node.to_global(w.local)+Vector3.DOWN*0.018,Vector3.DOWN,1)
-			if not drops.is_empty():drops.back().v=Vector3.DOWN*0.20
+			var at:Vector3=node.to_global(w.local)
+			var direction:Vector3=(node.global_basis*Vector3(w.dir)).normalized()
+			if float(w.jet)>0.0:
+				w.next=0.065+randf()*0.03
+				emit(at+direction*0.012,direction,2)
+				for k in range(maxi(0,drops.size()-2),drops.size()):
+					var jet:Dictionary=drops[k];jet.v=direction*(1.2+3.0*float(w.jet))+Vector3.UP*0.12+Vector3(randf_range(-0.15,0.15),randf_range(-0.15,0.15),randf_range(-0.15,0.15))
+			else:
+				w.next=0.26+randf()*0.18
+				emit(at+Vector3.DOWN*0.018,Vector3.DOWN,1)
+				if not drops.is_empty():drops.back().v=Vector3.DOWN*0.20
 func _ensure_poly_splats()->void:
 	if not poly_splats.is_empty():return
 	for i in range(8):poly_splats.append(_poly_splat(i))

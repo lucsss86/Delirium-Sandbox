@@ -103,6 +103,7 @@ var drag_id := -1
 var drag_part := -1
 var drag_depth := 3.0
 var drag_prop: RigidBody3D
+var rotation_pad
 var drag_goal := Vector3.ZERO
 var pointer := Vector2.ZERO
 var queued_pointer := false
@@ -1474,8 +1475,36 @@ func _sync_sandbox_mouse()->void:
 	if _wants_mouse_capture():
 		if Input.mouse_mode!=Input.MOUSE_MODE_CAPTURED:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 	elif Input.mouse_mode==Input.MOUSE_MODE_CAPTURED and session_mode!=4:Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
+func _rotation_tick(dt:float)->void:
+	if not is_instance_valid(rotation_pad):return
+	var placing:bool=catalog!=null and is_instance_valid(catalog.preview)
+	var held:bool=_holding()
+	rotation_pad.visible=session_mode==0 and not frontend_active and not ui_hidden and (placing or held)
+	rotation_pad.position=Vector2(maxf(90,ui_root.size.x-160),maxf(80,ui_root.size.y-230))
+	if not rotation_pad.visible:rotation_pad.clear();return
+	var axis:Vector3=rotation_pad.world_axis(cam)
+	if axis.length_squared()<0.001:return
+	if placing:
+		catalog.preview.global_basis=(Basis(axis.normalized(),axis.length()*dt*2.1)*catalog.preview.global_basis).orthonormalized();return
+	if map_maker!=null and map_maker.dragging and map_maker._valid():
+		map_maker.selected.global_rotate(axis.normalized(),axis.length()*dt*2.1);return
+	if is_instance_valid(drag_prop) and not drag_prop.freeze:
+		drag_prop.angular_velocity=drag_prop.angular_velocity.lerp(axis*3.2,clampf(dt*12.0,0.0,1.0));return
+	if drag_id>=0 and agents.has(drag_id) and drag_part>=0:
+		var f:PackedFloat32Array=runtime.part_frames(drag_id);var j:int=drag_part*7
+		if f.size()<j+7:return
+		var p:=Vector3(f[j],f[j+2],-f[j+1]);var d:Dictionary=agents[drag_id].rig[drag_part]
+		var arm:Vector3=axis.normalized().cross(Vector3.UP if absf(axis.normalized().y)<0.9 else Vector3.RIGHT).normalized()*maxf(0.05,float(d.radius))
+		var impulse:Vector3=axis.cross(arm).normalized()*axis.length()*clampf(float(d.mass)*dt*4.0,0.0,1.4)
+		runtime.impulse(drag_id,drag_part,p+arm,impulse);runtime.impulse(drag_id,drag_part,p-arm,-impulse)
+	if animal_drag_id>=0 and sdk_animals.has(animal_drag_id):
+		var p:Vector3=_sdk_animal_pose(animal_drag_id,animal_drag_part).origin
+		var arm:Vector3=axis.normalized().cross(Vector3.UP if absf(axis.normalized().y)<0.9 else Vector3.RIGHT).normalized()*0.09
+		var impulse:Vector3=axis.cross(arm).normalized()*axis.length()*dt*9.0
+		runtime.animal_hit(animal_drag_id,animal_drag_part,p+arm,impulse,0.0);runtime.animal_hit(animal_drag_id,animal_drag_part,p-arm,-impulse,0.0)
 func _process(delta:float) -> void:
 	_sync_sandbox_mouse()
+	_rotation_tick(delta)
 	MusicManager.set_context(frontend_active)
 	if skate!=null:skate.background_tick()
 	if mechanisms!=null and is_instance_valid(mechanisms.touch_bar):mechanisms.touch_bar.visible=player_mode and not frontend_active and not dock_visible and not ui_hidden and not (lan!=null and (lan.ready_for_clients or lan.world_ready))
@@ -1851,6 +1880,7 @@ func _touch_action(name:String)->void:
 		"Spawn":_open_named("Spawn")
 func _input(event:InputEvent)->void:
 	if frontend_active or frontend_input_blocked:return
+	if is_instance_valid(rotation_pad) and rotation_pad.consume(event):get_viewport().set_input_as_handled();return
 	if event is InputEventKey and get_viewport().gui_get_focus_owner() is LineEdit and event.keycode!=KEY_ESCAPE:return
 	if is_instance_valid(mobile_hud) and mobile_hud.editing and mobile_hud.editor_input(event):
 		get_viewport().set_input_as_handled();return
@@ -3336,6 +3366,7 @@ func _build_ui() -> void:
 	root.add_child(mobile_hud)
 	mobile_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mobile_hud.hide()
+	rotation_pad=preload("res://scripts/rotation_pad.gd").new();root.add_child(rotation_pad);rotation_pad.hide()
 	gesture_wheel = GestureWheel.new()
 	root.add_child(gesture_wheel)
 	gesture_wheel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -4928,12 +4959,12 @@ func _living_personality_editor()->void:
 	add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered()
 
 # Actual SDK animal capsule fixtures, rendered with source-defined dimensions.
-func _sdk_spawn_animal(species:int,mode:int,at:Vector3)->void:
+func _sdk_spawn_animal(species:int,mode:int,at:Vector3,facing:float=0.0)->void:
 	if mode!=2:
 		_set_status("Only full RDR2 animals are available in the spawn menu");return
 	if lan!=null and (lan.is_host() or lan.is_client()):
 		_set_status("Animal fixtures are local-only for now");return
-	var id:int=runtime.animal_spawn(species,at,0.0,mode)
+	var id:int=runtime.animal_spawn(species,at,facing,mode)
 	if id<0:_set_status("Animal spawn failed: "+str(runtime.last_error()));return
 	var frames:PackedFloat32Array=runtime.animal_frames(id)
 	if frames.is_empty() or frames.size()%7!=0:runtime.animal_remove(id);return

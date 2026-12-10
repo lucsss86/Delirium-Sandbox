@@ -50,6 +50,18 @@ var dirty:bool=false
 var gizmo:MeshInstance3D
 var feature_resize=preload("res://scripts/anchored_resize.gd").new()
 var resizing_feature:=false
+var rotate_pad
+var placement_cards:Array[Button]=[]
+var place_finger:int=-2
+var place_kind:String=""
+var place_screen:=Vector2.ZERO
+var place_start:=Vector2.ZERO
+var place_release:bool=false
+var place_preview:Node3D
+var place_valid:bool=false
+var place_at:=Vector3.ZERO
+var placement_material:StandardMaterial3D
+var rotation_history:bool=false
 func setup(studio,frontend)->void:
 	host=studio;menu=frontend;maker=host.map_maker;layer=101
 	root=Control.new();root.theme=UI.theme();add_child(root);root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);root.hide()
@@ -92,6 +104,8 @@ func setup(studio,frontend)->void:
 	category_cards=HBoxContainer.new();scroll.add_child(category_cards);_category("Blocks")
 	test_button=Button.new();test_button.text="RETURN TO EDITOR";test_button.theme=UI.theme();test_button.custom_minimum_size=Vector2(190,44);add_child(test_button);test_button.position=Vector2(90,12);test_button.pressed.connect(_return_test);test_button.hide()
 	fly_pad=FlyPad.new();root.add_child(fly_pad);fly_pad.size=Vector2(181,130)
+	rotate_pad=preload("res://scripts/rotation_pad.gd").new();root.add_child(rotate_pad)
+	placement_material=StandardMaterial3D.new();placement_material.albedo_color=Color(0.25,0.62,0.93,0.52);placement_material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
 	root.resized.connect(_resize);set_physics_process(false)
 func _panel(parent:Control,a:Vector4,o:Vector4)->PanelContainer:
 	var p:=PanelContainer.new();parent.add_child(p);p.anchor_left=a.x;p.anchor_top=a.y;p.anchor_right=a.z;p.anchor_bottom=a.w;p.offset_left=o.x;p.offset_top=o.y;p.offset_right=o.z;p.offset_bottom=o.w;return p
@@ -130,11 +144,16 @@ func _resize()->void:
 		var available:float=maxf(0.55,minf(1.0,minf((root.size.x-350.0)/230.0,(root.size.y-260.0)/150.0)))
 		fly_pad.scale=Vector2.ONE*available
 		fly_pad.position=Vector2(88,maxf(78,root.size.y-180.0-130.0*available))
+		if is_instance_valid(rotate_pad):
+			rotate_pad.scale=Vector2.ONE*available
+			rotate_pad.position=Vector2(maxf(80,root.size.x-270-145*available),maxf(82,root.size.y-180-102*available))
 func _category(cat:String)->void:
+	_cancel_placement();placement_cards.clear()
 	for c in category_cards.get_children():category_cards.remove_child(c);c.queue_free()
 	var names:Array={"Blocks":["Map block","Wall","Floor","Ceiling","Pillar","Stairs","Doorway","Window wall","Ramp","Platform","Sphere","Cylinder"],"Furniture":preload("res://scripts/construction_catalog.gd").FURNITURE,"Props":["Block","Heavy block","Crate","Barrel","Ball","Taxi"],"Entities":["Range target","Sandbox turret"],"Sources":["Damage block","Spike"]}[cat]
 	for kind in names:
 		var b:=_btn(category_cards,kind,_spawn.bind(kind));b.custom_minimum_size=Vector2(108,66);var icon_path:String="res://assets/ui/editor/"+str(kind).to_lower().replace(" ","_")+".svg";b.icon=load(icon_path) if ResourceLoader.exists(icon_path) else (load("res://assets/ui/editor/box.svg") if ResourceLoader.exists("res://assets/ui/editor/box.svg") else null);b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER;b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP;b.expand_icon=true
+		b.set_meta("place_kind",kind);placement_cards.append(b)
 func _fly_hold(action:String,on:bool)->void:
 	if on:fly_held[action]=true
 	else:fly_held.erase(action)
@@ -175,16 +194,24 @@ func _tool(t:String)->void:
 		"Lock":locked=not locked;_sync()
 		_:tool=t;_sync()
 func _spawn(kind:String)->void:
-	_history();var p:Vector3=host.picked_floor if host.has_floor_point else Vector3(host.target.x,0,host.target.z)
+	var p:Vector3=host.picked_floor if host.has_floor_point else Vector3(host.target.x,0,host.target.z)
 	if snap:p=p.snapped(Vector3.ONE*snap_size)
 	if not host.has_floor_point and maker._valid():
 		var half:Vector3=maker.selected.get_meta("half",Vector3.ONE*0.5);p=maker.selected.global_position+Vector3.RIGHT*(half.x+1.0);p.y=0
+	_spawn_at(kind,p,Basis.IDENTITY)
+func _spawn_at(kind:String,p:Vector3,orientation:Basis)->void:
+	_history()
 	var b:RigidBody3D
 	if kind in maker.SHAPES:b=maker.spawn_geometry(kind,p)
 	else:
 		var n:int=host.props.size();host._spawn_prop(kind,p)
 		if host.props.size()>n:b=host.props.back()
-	if is_instance_valid(b):maker.select(b);maker.set_color(PALETTE[(host.props.size()-1)%PALETTE.size()]);maker.refresh();maker._edited()
+	if is_instance_valid(b):
+		var half:Vector3=b.get_meta("half",Vector3.ONE*0.5)
+		var basis:Basis=orientation*b.global_basis
+		var height:float=absf(basis.x.y)*half.x+absf(basis.y.y)*half.y+absf(basis.z.y)*half.z
+		b.global_basis=basis.orthonormalized();b.global_position=p+Vector3.UP*(height+0.02)
+		maker.select(b);maker.set_color(PALETTE[(host.props.size()-1)%PALETTE.size()]);maker.refresh();maker._edited()
 	_freeze();_sync()
 func _sync()->void:
 	status.text=tool+(" • Locked" if locked else "")+("\n"+str(maker.selected.get_meta("kind","Object")) if maker._valid() else "\nNo selection")
@@ -219,8 +246,69 @@ func _gizmo()->void:
 func _ray(p:Vector2)->Array:
 	var v:Vector2=p/view.size.max(Vector2.ONE)*Vector2(host.render_view.size)
 	return [host.cam.project_ray_origin(v),host.cam.project_ray_normal(v)]
+func _cancel_placement()->void:
+	place_finger=-2;place_kind="";place_release=false;place_valid=false
+	if is_instance_valid(place_preview):place_preview.queue_free()
+	place_preview=null
+func _begin_placement(kind:String,p:Vector2,id:int)->void:
+	place_kind=kind;place_start=p;place_screen=p;place_finger=id;place_release=false;place_valid=false
+	place_preview=Node3D.new();host.add_child(place_preview);place_preview.hide()
+	var catalog=preload("res://scripts/construction_catalog.gd")
+	var dims:Vector3=catalog.dimensions(kind) if catalog.is_structure(kind) or catalog.is_dynamic(kind) else host._catalog_prop_size(kind)
+	for spec in catalog.sections(kind,dims):
+		var visual:=MeshInstance3D.new();var mesh:=BoxMesh.new();mesh.size=spec[0];visual.mesh=mesh;visual.material_override=placement_material;visual.position=spec[1]+Vector3.UP*dims.y*0.5;visual.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;place_preview.add_child(visual)
+func _card_at(p:Vector2)->String:
+	for b in placement_cards:
+		if not is_instance_valid(b) or not b.is_visible_in_tree() or not b.get_global_rect().has_point(p):continue
+		var parent:Node=b.get_parent()
+		while parent!=null:
+			if parent is ScrollContainer and not parent.get_global_rect().has_point(p):return ""
+			parent=parent.get_parent()
+		return str(b.get_meta("place_kind",""))
+	return ""
+func _placement_event(e:InputEvent)->bool:
+	if e is InputEventScreenTouch or (e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT and e.device!=-1):
+		var id:int=e.index if e is InputEventScreenTouch else -1
+		if e.pressed and place_finger==-2:
+			var kind:String=_card_at(e.position)
+			if not kind.is_empty():_begin_placement(kind,e.position,id);return true
+		elif not e.pressed and place_finger==id:
+			place_screen=e.position
+			if e is InputEventScreenTouch and e.canceled:_cancel_placement()
+			else:place_release=true
+			return true
+	if (e is InputEventScreenDrag and place_finger==e.index) or (e is InputEventMouseMotion and e.device!=-1 and place_finger==-1):
+		place_screen=e.position;return true
+	return false
+func _placement_tick(dt:float)->void:
+	var axis:Vector3=rotate_pad.world_axis(host.cam)
+	if is_instance_valid(place_preview):
+		if axis.length_squared()>0.001:place_preview.global_rotate(axis.normalized(),axis.length()*dt*2.1)
+		var local:Vector2=view.get_global_transform_with_canvas().affine_inverse()*place_screen
+		var valid_screen:bool=local.x>80 and local.x<view.size.x-250 and local.y>70 and local.y<view.size.y-172
+		place_valid=false
+		if valid_screen:
+			var ray:Array=_ray(local);var hit:Dictionary=host.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(ray[0],ray[0]+ray[1]*180.0))
+			if not hit.is_empty() and Vector3(hit.normal).y>0.35:
+				place_at=Vector3(hit.position)
+				if snap:place_at=place_at.snapped(Vector3.ONE*snap_size)
+				place_preview.global_position=place_at;place_valid=true
+		place_preview.visible=place_valid
+		if place_release:
+			var kind:String=place_kind;var at:Vector3=place_at;var orientation:Basis=place_preview.global_basis;var ok:bool=place_valid;var tap:bool=place_start.distance_to(place_screen)<10.0
+			_cancel_placement()
+			if ok:_spawn_at(kind,at,orientation)
+			elif tap:_spawn(kind)
+		rotation_history=false
+	elif maker._valid() and not locked and axis.length_squared()>0.001:
+		if not rotation_history:_history();rotation_history=true
+		maker.selected.global_rotate(axis.normalized(),axis.length()*dt*2.1);_sync();maker._edited()
+	else:rotation_history=false
 func _input(e:InputEvent)->void:
-	if active and is_instance_valid(fly_pad) and fly_pad.consume(e):get_viewport().set_input_as_handled()
+	if not active:return
+	if is_instance_valid(rotate_pad) and rotate_pad.consume(e):get_viewport().set_input_as_handled();return
+	if _placement_event(e):get_viewport().set_input_as_handled();return
+	if is_instance_valid(fly_pad) and fly_pad.consume(e):get_viewport().set_input_as_handled()
 func _view_input(e:InputEvent)->void:
 	if not active:return
 	if e is InputEventMouseButton:
@@ -235,6 +323,7 @@ func _view_input(e:InputEvent)->void:
 func _physics_process(_dt:float)->void:
 	if not active:return
 	_fly_tick(_dt)
+	_placement_tick(_dt)
 	host._prop_ao_tick(_dt)
 	for event in pending:
 		var p:Vector2=event[1]
@@ -323,6 +412,8 @@ func _test()->void:
 		_show();status.text="Map could not be restored for test";return
 	host.presentation_settings.apply(host);host._set_session(mode);menu.launched=true;menu.previous_running=true;menu._enter_game();testing=true;test_button.show()
 func _hide_editor()->void:
+	_cancel_placement()
+	if is_instance_valid(rotate_pad):rotate_pad.clear()
 	active=false;set_physics_process(false);root.hide();maker.enabled=false;maker.standalone=false;maker._outline_tick()
 	if is_instance_valid(gizmo):gizmo.hide()
 	host.grid_visual.visible=grid_before;drag=false;orbit=false;pending.clear();pointer_id=-1;fly_held.clear();fly_pad.clear()

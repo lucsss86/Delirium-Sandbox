@@ -1129,9 +1129,16 @@ func tick(move:Vector2,dt:float)->void:
 				out.attached=false;out.hand_weight=0.0;out.palms=[];out.mode="Air";out.clip=core.jump_clip;out.time=0.0;out.loop=false
 			if not body_hit.is_empty():
 				var hit_normal:Vector3=body_hit.normal
+				var collider:Variant=body_hit.get("collider")
+				if collider is RigidBody3D and not collider.freeze and not bool(collider.get_meta("map_geometry",false)):
+					var approach:float=maxf(0.0,-core.velocity.dot(hit_normal))
+					var reduced_mass:float=(65.0*collider.mass)/(65.0+collider.mass)
+					collider.apply_impulse(-hit_normal*minf(approach*reduced_mass*0.28,collider.mass*0.35),Vector3(body_hit.position)-collider.global_position)
 				if core.velocity.dot(hit_normal)<0.0:core.velocity-=hit_normal*core.velocity.dot(hit_normal)
-			if motion.y>0.0 and not head_hit.is_empty():core.velocity.y=0
-			next=feet
+				var tangent:Vector3=motion-hit_normal*minf(motion.dot(hit_normal),0.0)
+				next=feet+tangent if query(feet+Vector3.UP*0.75,feet+tangent+Vector3.UP*0.75,0.16).is_empty() else feet
+			else:next=feet
+			if motion.y>0.0 and not head_hit.is_empty():core.velocity.y=0;next.y=feet.y
 	var root_step:Vector3=next-feet
 	feet=next
 	if was_air and core.mode=="Land" and fall_speed>6.5:

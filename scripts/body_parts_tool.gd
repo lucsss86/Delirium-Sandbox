@@ -195,8 +195,12 @@ func tick(_dt:float)->void:
 		if not host.agents.has(id) or host.runtime.is_severed(id,part):_detach(key);continue
 		var f:PackedFloat32Array=host.runtime.part_frames(id)
 		if f.size()!=147:continue
-		var parent:=_pose(f,part);a.proxy.global_transform=Transform3D(parent.basis,parent*a.local)
+		var parent:=_pose(f,part);var goal:=Transform3D(parent.basis,parent*a.local)
+		if a.proxy.global_position.distance_to(goal.origin)>1.2:
+			_detach(key);continue
+		a.proxy.global_transform=a.proxy.global_transform.interpolate_with(goal,clampf(_dt*45.0,0.0,1.0))
 		if body.freeze or not host.running:continue
+		body.linear_velocity=body.linear_velocity.limit_length(12.0);body.angular_velocity=body.angular_velocity.limit_length(14.0)
 		var row:=PackedFloat32Array([float(part),0,0,0,1,0,0,0])
 		_append_q(row,ZUP.inverse()*body.global_basis.get_rotation_quaternion());_append_v(row,ZUP.inverse()*body.angular_velocity)
 		_append_q(row,a.neutral);_append_q(row,a.reaction);row.append_array(PackedFloat32Array([10,4,12,1]))

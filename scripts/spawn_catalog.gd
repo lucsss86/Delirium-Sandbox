@@ -287,15 +287,34 @@ func _aim_spawn_point(item:Dictionary,origin:Vector3,direction:Vector3)->Vector3
 	var floor:=space.intersect_ray(PhysicsRayQueryParameters3D.create(at+Vector3.UP*0.2,at-Vector3.UP*100.0))
 	if not floor.is_empty() and floor["normal"].y>0.35:return floor["position"]
 	return at
-func _spawn_item(item:Dictionary,at:Vector3)->void:
+func _spawn_item(item:Dictionary,at:Vector3,orientation:Basis=Basis.IDENTITY)->void:
+	var before:int=host.props.size()
 	match item["kind"]:
-		"actor":host.sandbox.spawn(item["role"],at,item["body"],item["team"],item["custom"])
+		"actor":
+			var id:int=host.sandbox.spawn(item["role"],at,item["body"],item["team"],item["custom"])
+			if id>=0 and not orientation.is_equal_approx(Basis.IDENTITY):
+				var f:PackedFloat32Array=host.runtime.part_frames(id)
+				if f.size()==147:
+					var pivot:Vector3=host.recovery._p(f,0);var q:Quaternion=(host.ZUP.inverse()*orientation.get_rotation_quaternion()*host.ZUP).normalized()
+					var lowest:float=INF;var rig:Array=host.agents[id].rig
+					for i in range(21):
+						var rot:Quaternion=(q*host.recovery._q(f,i)).normalized()
+						var p:Vector3=pivot+q*(host.recovery._p(f,i)-pivot)
+						lowest=minf(lowest,p.z-float(rig[i].radius)-absf((rot*Vector3.UP).z)*float(rig[i].half))
+						host.recovery._write(f,i,p,rot)
+					for i in range(21):f[i*7+2]+=at.y+0.02-lowest
+					host.runtime.handoff(id,host.recovery._state_array(f,PackedFloat32Array(),0.0))
+					host.runtime.task(id,"balance")
 		"monster":host.monsters.spawn(item["name"],at)
-		"animal":host._sdk_spawn_animal(int(item["species"]),int(item["mode"]),at)
+		"animal":host._sdk_spawn_animal(int(item["species"]),int(item["mode"]),at,orientation.get_euler().y)
 		"gun":host._spawn_weapon(int(item["weapon"]),at)
 		"prop":host._spawn_prop(item["name"],at)
 		"fire":
 			if host.fire_system!=null:host.fire_system.add(at)
+	if host.props.size()>before and not orientation.is_equal_approx(Basis.IDENTITY):
+		var p:RigidBody3D=host.props.back();var half:Vector3=p.get_meta("half",Vector3.ONE*0.5)
+		var support:float=absf(orientation.x.y)*half.x+absf(orientation.y.y)*half.y+absf(orientation.z.y)*half.z
+		p.global_basis=orientation;p.global_position=at+Vector3.UP*(support+0.02)
 func _pick(pos:Vector2)->Dictionary:
 	if panel==null or not panel.is_visible_in_tree():return {}
 	for item in items:
@@ -375,8 +394,10 @@ func tick()->void:
 		preview.visible=valid
 		if valid:preview.global_position=point
 	if dropped:
-		var item:Dictionary=choice.duplicate(true);var at:=point;var spawn:=valid;cancel()
-		if spawn:_spawn_item(item,at)
+		var item:Dictionary=choice.duplicate(true);var at:=point;var spawn:=valid
+		var orientation:Basis=preview.global_basis if is_instance_valid(preview) else Basis.IDENTITY
+		cancel()
+		if spawn:_spawn_item(item,at,orientation)
 func cancel()->void:
 	finger=-2;dropped=false;choice={};valid=false;pending_clicks.clear()
 	if is_instance_valid(preview):preview.queue_free()
