@@ -7,6 +7,10 @@ const MAX_SEGMENTS=384
 var flows:Array[Dictionary]=[]
 var marks:Array[Dictionary]=[]
 var clock:float=0.0
+var mark_index:Dictionary={}
+var dirty_queue:Array[Dictionary]=[]
+var uploaded_meshes:int=0
+const FLUSH_BUDGET:=2
 var material:StandardMaterial3D
 func _init()->void:
 	material=StandardMaterial3D.new();material.albedo_color=Color(0.43,0.025,0.035);material.roughness=0.40;material.cull_mode=BaseMaterial3D.CULL_DISABLED
@@ -23,28 +27,37 @@ func _project(part:Dictionary,p:Vector3)->Array:
 	return [axis_point+normal*r,normal]
 
 func _mark_for(node:Node3D)->Dictionary:
-	for m in marks:
-		if m.node.get_ref()==node:return m
+	var id:int=node.get_instance_id()
+	if mark_index.has(id):return mark_index[id]
 	var mesh:=MeshInstance3D.new();mesh.name="SurfaceFlow";mesh.material_override=material;mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;node.add_child(mesh)
-	var mark:Dictionary={"node":weakref(node),"mesh":weakref(mesh),"segments":[],"cells":{},"dirty":false};marks.append(mark);return mark
+	var mark:Dictionary={"node":weakref(node),"mesh":weakref(mesh),"segments":[],"cells":{},"dirty":false,"id":id,"vertices":PackedVector3Array(),"normals":PackedVector3Array()};marks.append(mark);mark_index[id]=mark;return mark
 func _paint(node:Node3D,p:Vector3,n:Vector3,q:Vector3,m:Vector3)->void:
 	if p.distance_squared_to(q)<0.000001:return
 	var mark:Dictionary=_mark_for(node)
 	var key:=Vector3i(((p+q)*0.5/0.009).floor())
 	if mark.cells.has(key) or mark.segments.size()>=MAX_SEGMENTS:return
-	mark.cells[key]=true;mark.segments.append([p+n*0.002,q+m*0.002,n,m]);mark.dirty=true
+	mark.cells[key]=true
+	var first:Vector3=p+n*0.002;var last:Vector3=q+m*0.002
+	mark.segments.append([first,last,n,m])
+	var tangent:Vector3=(last-first).normalized()
+	var a:Vector3=tangent.cross(n).normalized()*0.007
+	var b:Vector3=tangent.cross(m).normalized()*0.006
+	var vertices:PackedVector3Array=mark.vertices
+	var normals:PackedVector3Array=mark.normals
+	vertices.append_array(PackedVector3Array([first-a,first+a,last+b,first-a,last+b,last-b]))
+	normals.append_array(PackedVector3Array([n,n,m,n,m,m]))
+	mark.vertices=vertices;mark.normals=normals
+	if not mark.dirty:
+		mark.dirty=true;dirty_queue.append(mark)
 func _flush(mark:Dictionary)->void:
 	var mesh:Variant=mark.mesh.get_ref()
 	if not is_instance_valid(mesh) or not mark.dirty:return
-	var surf:=SurfaceTool.new();surf.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for row in mark.segments:
-		var p:Vector3=row[0];var q:Vector3=row[1];var n:Vector3=row[2];var m:Vector3=row[3]
-		var tangent:Vector3=(q-p).normalized()
-		var a:Vector3=tangent.cross(n).normalized()*0.007
-		var b:Vector3=tangent.cross(m).normalized()*0.006
-		for v in [[p-a,n],[p+a,n],[q+b,m],[p-a,n],[q+b,m],[q-b,m]]:
-			surf.set_normal(v[1]);surf.add_vertex(v[0])
-	mesh.mesh=surf.commit();mark.dirty=false
+	var arrays:Array=[];arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX]=mark.vertices;arrays[Mesh.ARRAY_NORMAL]=mark.normals
+	var result:=ArrayMesh.new()
+	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	mesh.mesh=result;mark.dirty=false
+	uploaded_meshes+=1
 func start(node:Node3D,part:Dictionary,world:Vector3,speed:float=0.28)->void:
 	if part.is_empty() or not part.has("radius") or not is_instance_valid(node):return
 	var surface:Array=_project(part,node.to_local(world));var p:Vector3=surface[0];var n:Vector3=surface[1]
@@ -84,7 +97,8 @@ func tick(dt:float,emit:Callable,enabled:bool)->void:
 	if clock<STEP:return
 	var elapsed:float=minf(clock,0.15);clock=0.0
 	for i in range(marks.size()-1,-1,-1):
-		if not is_instance_valid(marks[i].node.get_ref()) or not is_instance_valid(marks[i].mesh.get_ref()):marks.remove_at(i)
+		if not is_instance_valid(marks[i].node.get_ref()) or not is_instance_valid(marks[i].mesh.get_ref()):
+			mark_index.erase(marks[i].id);marks[i].dirty=false;marks.remove_at(i)
 	for i in range(flows.size()-1,-1,-1):
 		var f:Dictionary=flows[i];var node:Variant=f.node.get_ref()
 		f.age=float(f.age)+elapsed
@@ -106,7 +120,12 @@ func tick(dt:float,emit:Callable,enabled:bool)->void:
 		if down.dot(normal)>0.38 and _transfer(f,node,q):continue
 		if down.dot(normal)>0.62 and float(f.age)>0.28:
 			emit.call(node.to_global(q+normal*0.005),Vector3.DOWN,1,lerpf(0.36,1.05,clampf((speed-0.28)/0.54,0.0,1.0)),0.10);flows.remove_at(i)
-	for m in marks:_flush(m)
+	uploaded_meshes=0
+	var processed:int=0
+	while not dirty_queue.is_empty() and processed<FLUSH_BUDGET:
+		var mark:Dictionary=dirty_queue.pop_front()
+		if not mark.dirty:continue
+		_flush(mark);processed+=1
 func clear_part(node:Node3D)->void:
 	for i in range(flows.size()-1,-1,-1):
 		if flows[i].node.get_ref()==node or flows[i].source.get_ref()==node:flows.remove_at(i)
@@ -114,9 +133,9 @@ func clear_part(node:Node3D)->void:
 		if marks[i].node.get_ref()==node:
 			var mesh:Variant=marks[i].mesh.get_ref()
 			if is_instance_valid(mesh):mesh.queue_free()
-			marks.remove_at(i)
+			mark_index.erase(marks[i].id);marks[i].dirty=false;marks.remove_at(i)
 func clear()->void:
 	for m in marks:
 		var mesh:Variant=m.mesh.get_ref()
 		if is_instance_valid(mesh):mesh.queue_free()
-	marks.clear();flows.clear()
+	marks.clear();flows.clear();mark_index.clear();dirty_queue.clear()

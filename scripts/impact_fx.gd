@@ -17,6 +17,46 @@ const POLY_MAX_VOLUME := 18.0
 var owner:Node3D
 var surface_flow=preload("res://scripts/wound_surface_flow.gd").new()
 var recycled:Array[MeshInstance3D]=[]
+const POOL_CELL:=0.5
+var pool_grid:Dictionary={}
+var ray_params:=PhysicsRayQueryParameters3D.new()
+var phase:int=0
+var perf:Dictionary={"rays":0,"pool_candidates":0,"active_particles":0,"settled_particles":0}
+func _ray(space:PhysicsDirectSpaceState3D,a:Vector3,b:Vector3)->Dictionary:
+	ray_params.from=a;ray_params.to=b
+	perf.rays=int(perf.rays)+1
+	return space.intersect_ray(ray_params)
+func _pool_cell(p:Vector3)->Vector2i:
+	return Vector2i(floori(p.x/POOL_CELL),floori(p.z/POOL_CELL))
+func _index_pool(d:Dictionary)->void:
+	var key:Vector2i=_pool_cell(d.node.position)
+	if not pool_grid.has(key):pool_grid[key]=[]
+	pool_grid[key].append(d)
+func _rebuild_pool_grid()->void:
+	pool_grid.clear()
+	for d in drops:
+		if bool(d.landed) and bool(d.get("poly",false)) and not bool(d.get("trail",false)) and Vector3(d.get("normal",Vector3.UP)).y>0.65:
+			_index_pool(d)
+func _nearby_pools(p:Vector3)->Array:
+	var key:Vector2i=_pool_cell(p);var result:Array=[]
+	for z in range(-1,2):
+		for x in range(-1,2):
+			var k:Vector2i=key+Vector2i(x,z)
+			if pool_grid.has(k):result.append_array(pool_grid[k])
+	return result
+func _move_pool(d:Dictionary,at:Vector3)->void:
+	var old:Vector2i=_pool_cell(d.node.position)
+	d.node.position=at
+	if _pool_cell(at)!=old:
+		if pool_grid.has(old):pool_grid[old].erase(d)
+		_index_pool(d)
+func _evict_oldest()->void:
+	var victim:int=0
+	for i in range(drops.size()):
+		if bool(drops[i].landed) and float(drops[i].age)>1.0:
+			victim=i;break
+	var old:Dictionary=drops[victim];old["retired"]=true
+	_recycle(old.node);drops.remove_at(victim)
 func _acquire()->MeshInstance3D:
 	var node:MeshInstance3D
 	if recycled.is_empty():node=MeshInstance3D.new();owner.add_child(node)
@@ -72,7 +112,7 @@ func emit(at:Vector3,dir:Vector3,count:int)->void:
 	if not enabled:return
 	for i in range(count):
 		if drops.size()>=MAX:
-			var oldest:Dictionary=drops.pop_front();_recycle(oldest["node"])
+			_evict_oldest()
 		var node:=_acquire();node.mesh=poly_mesh if poly else mesh;node.material_override=shades[i%3];node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;node.position=at
 		var v:=dir.normalized()*randf_range(0.4,2.4)+Vector3(randf_range(-1,1),randf_range(0.3,1.5),randf_range(-1,1))
 		var volume:float=1.0
@@ -195,7 +235,7 @@ func _pool_extent(d:Dictionary)->float:
 	return maxf(shape.x,shape.z)*0.49
 func _stamp(at:Vector3,normal:Vector3,heading:Vector3,dragging:bool)->void:
 	if drops.size()>=MAX:
-		var oldest:Dictionary=drops.pop_front();_recycle(oldest.node)
+		_evict_oldest()
 	_ensure_poly_splats()
 	var node:=_acquire();node.mesh=poly_splats[randi()%8];node.material_override=pool_material;node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.global_position=at+normal*0.004
@@ -208,11 +248,7 @@ func _tracks(dt:float)->void:
 	track_clock+=dt
 	if track_clock<0.15:return
 	track_clock=0.0
-	var floor_pools:Array=[]
-	for d in drops:
-		if bool(d.get("poly",false)) and bool(d.get("landed",false)) and not bool(d.get("trail",false)) and Vector3(d.get("normal",Vector3.UP)).y>0.7:
-			floor_pools.append(d)
-	if floor_pools.is_empty() and tracks.is_empty():return
+	if pool_grid.is_empty() and tracks.is_empty():return
 	var host:Variant=owner;var runtime:Variant=host.get("runtime");var agents:Variant=host.get("agents")
 	if runtime==null or not agents is Dictionary:return
 	var active:Dictionary={};var stamps:int=0
@@ -224,8 +260,8 @@ func _tracks(dt:float)->void:
 			if runtime.is_severed(id,part) or not runtime.contact(id,part):continue
 			var p:=Vector3(f[part*7],f[part*7+2],-f[part*7+1])
 			var key:String=str(id)+":"+str(part);var tr:Dictionary=tracks.get(key,{"charge":0.0,"last":p})
-			for d in floor_pools:
-				if not is_instance_valid(d.node):continue
+			for d in _nearby_pools(p):
+				if bool(d.get("retired",false)) or not is_instance_valid(d.node):continue
 				var gap:Vector3=d.node.global_position-p;gap.y=0
 				if gap.length()<_pool_extent(d)+0.025 and absf(d.node.global_position.y-p.y)<0.35:
 					tr.charge=1.0;break
@@ -238,8 +274,14 @@ func _tracks(dt:float)->void:
 			if float(tr.charge)>0.05:active[key]=tr
 	tracks=active
 func tick(dt:float)->void:
+	perf.rays=0;perf.pool_candidates=0;perf.active_particles=0;perf.settled_particles=0
+	phase+=1
 	_drips(dt)
 	surface_flow.tick(dt,_surface_drip,poly and enabled)
+	if drops.is_empty():
+		pool_grid.clear();_tracks(dt);return
+	var space:PhysicsDirectSpaceState3D=owner.get_world_3d().direct_space_state
+	_rebuild_pool_grid()
 	for i in range(drops.size()-1,-1,-1):
 		var d:Dictionary=drops[i]
 		var node:MeshInstance3D=d["node"]
@@ -247,11 +289,16 @@ func tick(dt:float)->void:
 		var landed:bool=d["landed"]
 		var life:float=(POLY_POOL_LIFE if bool(d.get("poly",false)) else POOL_LIFE) if landed and pools else LIFE
 		if float(d["age"])>life or not enabled or (landed and not pools):
-			_recycle(node);drops.remove_at(i);continue
+			d["retired"]=true;_recycle(node);drops.remove_at(i);continue
 		if not landed:
-			var v:Vector3=d["v"]+Vector3.DOWN*9.81*dt
-			var next:=node.position+v*dt
-			var hit:=owner.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(node.position,next))
+			perf.active_particles=int(perf.active_particles)+1
+			var step:float=dt+float(d.get("pending_dt",0.0))
+			if bool(d.get("poly",false)) and not bool(d.get("jet",false)) and Vector3(d.v).length_squared()<9.0 and node.position.y>0.10 and posmod(phase+node.get_instance_id(),2)==0 and step<dt*1.5:
+				d.pending_dt=step;continue
+			d.pending_dt=0.0
+			var v:Vector3=d["v"]+Vector3.DOWN*9.81*step
+			var next:Vector3=node.position+v*step
+			var hit:Dictionary=_ray(space,node.position,next)
 			if not hit.is_empty() or next.y<=0.003:
 				if not pools:
 					_recycle(node);drops.remove_at(i);continue
@@ -272,11 +319,12 @@ func tick(dt:float)->void:
 					var downstream:Vector3=v.slide(normal).normalized()
 					var shift:Vector3=downstream*shape.z*0.16
 					if shift.length_squared()>0.0000001:
-						var probe:=owner.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(at+shift+normal*0.02,at+shift-normal*0.025))
+						var probe:Dictionary=_ray(space,at+shift+normal*0.02,at+shift-normal*0.025)
 						if not probe.is_empty() and Vector3(probe.normal).dot(normal)>0.95:node.position=probe.position+normal*0.003
 					if normal.y>0.65:
-						for other in drops:
-							if other==d or not bool(other.get("poly",false)) or not bool(other.get("landed",false)) or bool(other.get("trail",false)):continue
+						for other in _nearby_pools(node.position):
+							perf.pool_candidates=int(perf.pool_candidates)+1
+							if bool(other.get("retired",false)) or other==d:continue
 							var target:MeshInstance3D=other.node
 							if not is_instance_valid(target) or Vector3(other.get("normal",Vector3.UP)).dot(normal)<0.95:continue
 							var gap:Vector3=node.position-target.position
@@ -289,9 +337,9 @@ func tick(dt:float)->void:
 							var old_shape:Vector3=other.shape
 							var growth:float=sqrt((previous+incoming)/maxf(previous,0.001))
 							other.shape=Vector3(old_shape.x*growth,1.0,old_shape.z*growth)
-							target.position=target.position.lerp(node.position,incoming/(previous+incoming))
-							other.age=minf(float(other.age),2.0)
-							_recycle(node);drops.remove_at(i);break
+							_move_pool(other,target.position.lerp(node.position,incoming/(previous+incoming)))
+							other.age=minf(float(other.age),2.0);other["scale_dirty"]=true
+							d["retired"]=true;_recycle(node);drops.remove_at(i);break
 						if not node.visible:continue
 				else:
 					if splats.is_empty():
@@ -299,10 +347,14 @@ func tick(dt:float)->void:
 					node.mesh=splats[i%8]
 				node.material_override=pool_material
 				d["landed"]=true;d["v"]=Vector3.ZERO;d["age"]=0.0
+				if bool(d.get("poly",false)) and normal.y>0.65:_index_pool(d)
 			else:
 				node.position=next;d["v"]=v
 				if bool(d.get("jet",false)) and d.has("stream_length"):_jet_visual(d,v)
 		else:
+			perf.settled_particles=int(perf.settled_particles)+1
+			if bool(d.get("poly",false)) and float(d.age)>=1.0 and life-float(d.age)>1.0 and not bool(d.get("scale_dirty",false)):continue
+			d["scale_dirty"]=false
 			var spread:=0.35+0.65*(1.0-pow(1.0-clampf((float(d["age"])-0.3)/1.2,0,1),2.0))
 			var k:=SPLAT*spread*(0.35 if not pools else 1.0)*clampf(life-float(d["age"]),0.05,1)*sqrt(float(d.get("volume",1.0)))
 			if bool(d.get("poly",false)):
@@ -318,15 +370,17 @@ func tick(dt:float)->void:
 					var downhill:Vector3=Vector3.DOWN-normal*Vector3.DOWN.dot(normal)
 					if downhill.length_squared()>0.20 and float(d.age)<1.0:
 						var next:Vector3=node.position+downhill*dt*0.08
-						var surface:=owner.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(next+normal*0.025,next-normal*0.035))
-						if not surface.is_empty():node.position=surface.position+normal*0.004
+						var surface:Dictionary=_ray(space,next+normal*0.025,next-normal*0.035)
+						if not surface.is_empty():
+							if normal.y>0.65:_move_pool(d,surface.position+normal*0.004)
+							else:node.position=surface.position+normal*0.004
 			else:
 				node.scale=Vector3(k,k,k)
 	_tracks(dt)
 func clear()->void:
 	for d in drops:_recycle(d["node"])
 	surface_flow.clear()
-	drops.clear();wounds.clear();tracks.clear()
+	drops.clear();wounds.clear();tracks.clear();pool_grid.clear()
 
 # Same 12-pixel stepped splat idea as Delirium's splat_mesh. The original
 # deterministic organic profile and discrete depth levels are retained here.

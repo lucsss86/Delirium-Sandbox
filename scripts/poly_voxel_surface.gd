@@ -102,6 +102,9 @@ static func _near_damage(state:Dictionary,voxel:float,a:Vector3,b:Vector3,c:Vect
 	var lo:Vector3=state.lo;var n:Vector3i=state.n;var dug:PackedByteArray=state.dug
 	var low:=Vector3i(((a.min(b).min(c)-lo)/voxel-Vector3.ONE*1.6).floor())
 	var high:=Vector3i(((a.max(b).max(c)-lo)/voxel+Vector3.ONE*1.6).floor())
+	if state.has("damage_min"):
+		low=low.max(Vector3i(state.damage_min));high=high.min(Vector3i(state.damage_max))
+		if low.x>high.x or low.y>high.y or low.z>high.z:return false
 	for z in range(maxi(0,low.z),mini(n.z-1,high.z)+1):
 		for y in range(maxi(0,low.y),mini(n.y-1,high.y)+1):
 			for x in range(maxi(0,low.x),mini(n.x-1,high.x)+1):

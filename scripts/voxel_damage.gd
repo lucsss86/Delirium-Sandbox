@@ -5,6 +5,7 @@ const VOX:=0.015
 const HOLE:=0.03
 const DIRS: Array[Vector3]=[Vector3.RIGHT,Vector3.LEFT,Vector3.UP,Vector3.DOWN,Vector3.BACK,Vector3.FORWARD]
 var states:Dictionary={}
+var voxel_templates:Dictionary={}
 var wound_mat:StandardMaterial3D
 var low_poly:bool=false
 var fx
@@ -50,12 +51,18 @@ func _make(node:MeshInstance3D,part:Dictionary)->Dictionary:
 	var alive:=PackedByteArray();alive.resize(cells)
 	var skin:=PackedByteArray();skin.resize(cells)
 	var dug:=PackedByteArray();dug.resize(cells)
-	for i in range(cells):
-		var p:=_at(s,i)
-		alive[i]=int(_inside(s,p) and not _core(s,p))
-		if alive[i]:
-			for d in DIRS:
-				if not _inside(s,p+d*VOX):skin[i]=1;break
+	var cache_key:String=str(n)+"|"+str(ext)+"|"+str(r)+"|"+str(half)+"|"+str(core)+"|"+str(boxed)
+	if voxel_templates.has(cache_key):
+		alive=voxel_templates[cache_key][0].duplicate()
+		skin=voxel_templates[cache_key][1]
+	else:
+		for i in range(cells):
+			var p:=_at(s,i)
+			alive[i]=int(_inside(s,p) and not _core(s,p))
+			if alive[i]:
+				for d in DIRS:
+					if not _inside(s,p+d*VOX):skin[i]=1;break
+		if voxel_templates.size()<24:voxel_templates[cache_key]=[alive.duplicate(),skin]
 	s["alive"]=alive;s["skin"]=skin;s["dug"]=dug
 	var wound:=MeshInstance3D.new();wound.material_override=wound_mat;node.add_child(wound);s["wound"]=wound
 	return s
@@ -115,6 +122,15 @@ func hit(node:MeshInstance3D,part:Dictionary,at:Vector3,direction:Vector3,scale:
 	if fx!=null:fx.track_wound(node,at,-direction,part)
 	s["alive"]=alive;s["dug"]=dug
 	if low_poly:
+		# Bounding box of all damaged cells: skip untouched triangles cheaply.
+		var n:Vector3i=s.n
+		var low:Vector3i=n;var high:=Vector3i(-1,-1,-1)
+		for index in range(dug.size()):
+			if dug[index]==0:continue
+			@warning_ignore("integer_division")
+			var cell:=Vector3i(index%n.x,(index/n.x)%n.y,index/(n.x*n.y))
+			low=low.min(cell);high=high.max(cell)
+		s["damage_min"]=low;s["damage_max"]=high
 		# Keep the authored skin, removing only triangles where persistent damage
 		# intersects it. Triangulate the exposed cavity, not the whole limb.
 		var remesh=preload("res://scripts/poly_voxel_surface.gd")
