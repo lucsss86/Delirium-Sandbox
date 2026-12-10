@@ -1,8 +1,10 @@
 extends RefCounted
-## Persistent local-space stains; batched by body part. Active routes follow
-## gravity through connected rig parts; old paint remains attached to the mesh.
+## Batched local-space surface flow. Meaningful motion interrupts the current
+## trail; stationary body parts can start new runoff from the wound.
 const STEP=1.0/15.0
-const MAX_FLOWS=40
+const MAX_FLOWS=24
+const MOVE_DISTANCE:=0.065
+const TURN_ANGLE:=0.20
 const MAX_SEGMENTS=384
 var flows:Array[Dictionary]=[]
 var marks:Array[Dictionary]=[]
@@ -30,7 +32,7 @@ func _mark_for(node:Node3D)->Dictionary:
 	var id:int=node.get_instance_id()
 	if mark_index.has(id):return mark_index[id]
 	var mesh:=MeshInstance3D.new();mesh.name="SurfaceFlow";mesh.material_override=material;mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;node.add_child(mesh)
-	var mark:Dictionary={"node":weakref(node),"mesh":weakref(mesh),"segments":[],"cells":{},"dirty":false,"id":id,"vertices":PackedVector3Array(),"normals":PackedVector3Array()};marks.append(mark);mark_index[id]=mark;return mark
+	var mark:Dictionary={"node":weakref(node),"mesh":weakref(mesh),"segments":[],"cells":{},"dirty":false,"id":id,"pose":node.global_transform,"vertices":PackedVector3Array(),"normals":PackedVector3Array()};marks.append(mark);mark_index[id]=mark;return mark
 func _paint(node:Node3D,p:Vector3,n:Vector3,q:Vector3,m:Vector3)->void:
 	if p.distance_squared_to(q)<0.000001:return
 	var mark:Dictionary=_mark_for(node)
@@ -58,15 +60,14 @@ func _flush(mark:Dictionary)->void:
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	mesh.mesh=result;mark.dirty=false
 	uploaded_meshes+=1
-func start(node:Node3D,part:Dictionary,world:Vector3,speed:float=0.28)->void:
+func start(node:Node3D,part:Dictionary,world:Vector3,speed:float=0.20)->void:
 	if part.is_empty() or not part.has("radius") or not is_instance_valid(node):return
 	var surface:Array=_project(part,node.to_local(world));var p:Vector3=surface[0];var n:Vector3=surface[1]
-	# Each route retains its own source. A new parcel can follow a new gravity
-	# path as the body moves, without clearing the earlier local-space paint.
+	# One route per wound at a time; movement interrupts it before a new route starts.
 	for f in flows:
-		if f.source.get_ref()==node and Vector3(f.origin).distance_to(p)<0.025 and float(f.age)<0.28:return
+		if f.source.get_ref()==node and Vector3(f.origin).distance_to(p)<0.025 return
 	if flows.size()>=MAX_FLOWS:return
-	flows.append({"node":weakref(node),"source":weakref(node),"part":part,"p":p,"normal":n,"origin":p,"age":0.0,"speed":clampf(speed,0.28,0.90),"visited":[node.get_instance_id()],"hops":0})
+	flows.append({"node":weakref(node),"source":weakref(node),"part":part,"p":p,"normal":n,"origin":p,"age":0.0,"speed":clampf(speed,0.20,0.48),"pose":node.global_transform,"visited":[node.get_instance_id()],"hops":0})
 # JSON rigs use null for the root parent; get(key, default) does not replace null.
 static func _rig_index(value:Variant)->int:
 	if value is int:return value
@@ -97,37 +98,51 @@ func _transfer(f:Dictionary,node:Node3D,p:Vector3)->bool:
 			var score:float=distance+step*0.3
 			if score<best:best=score;chosen=other;landing=projected
 	if not is_instance_valid(chosen):return false
-	f.node=weakref(chosen);f.part=chosen.get_meta("flow_part");f.p=landing[0];f.normal=landing[1];f.hops=int(f.hops)+1;f.visited.append(chosen.get_instance_id())
+	f.node=weakref(chosen);f.part=chosen.get_meta("flow_part");f.p=landing[0];f.normal=landing[1];f.hops=int(f.hops)+1;f.visited.append(chosen.get_instance_id());f.pose=chosen.global_transform
 	return true
+static func _moved(node:Node3D,pose:Transform3D)->bool:
+	if node.global_position.distance_squared_to(pose.origin)>MOVE_DISTANCE*MOVE_DISTANCE:return true
+	var a:Quaternion=node.global_basis.orthonormalized().get_rotation_quaternion()
+	var b:Quaternion=pose.basis.orthonormalized().get_rotation_quaternion()
+	return a.angle_to(b)>TURN_ANGLE
+func _erase_mark(index:int)->void:
+	var mark:Dictionary=marks[index]
+	var mesh:Variant=mark.mesh.get_ref()
+	if is_instance_valid(mesh):mesh.queue_free()
+	mark_index.erase(mark.id);mark.dirty=false;marks.remove_at(index)
 func tick(dt:float,emit:Callable,enabled:bool)->void:
 	if not enabled:return
 	clock+=dt
 	if clock<STEP:return
 	var elapsed:float=minf(clock,0.15);clock=0.0
 	for i in range(marks.size()-1,-1,-1):
-		if not is_instance_valid(marks[i].node.get_ref()) or not is_instance_valid(marks[i].mesh.get_ref()):
-			mark_index.erase(marks[i].id);marks[i].dirty=false;marks.remove_at(i)
+		var m:Dictionary=marks[i];var part_node:Variant=m.node.get_ref()
+		if not is_instance_valid(part_node) or not is_instance_valid(m.mesh.get_ref()):
+			_erase_mark(i);continue
+		if _moved(part_node,m.pose):_erase_mark(i)
 	for i in range(flows.size()-1,-1,-1):
 		var f:Dictionary=flows[i];var node:Variant=f.node.get_ref()
 		f.age=float(f.age)+elapsed
 		if not is_instance_valid(node) or not is_instance_valid(f.source.get_ref()):flows.remove_at(i);continue
+		if _moved(node,f.get("pose",node.global_transform)):
+			flows.remove_at(i);continue
 		var down:Vector3=node.global_basis.inverse()*Vector3.DOWN;var n:Vector3=f.normal;var p:Vector3=f.p
 		var speed:float=float(f.speed)
 		var tangent:Vector3=down.slide(n)
 		if (down.dot(n)>0.32 or tangent.length()<0.4) and _transfer(f,node,p):continue
 		if (tangent.length()<0.20 and down.dot(n)>0.65) or float(f.age)>5.0:
-			emit.call(node.to_global(p+n*0.005),Vector3.DOWN,1,lerpf(0.36,1.05,clampf((speed-0.28)/0.54,0.0,1.0)),0.10);flows.remove_at(i);continue
+			emit.call(node.to_global(p+n*0.005),Vector3.DOWN,1,lerpf(0.25,0.60,clampf((speed-0.20)/0.28,0.0,1.0)),0.065);flows.remove_at(i);continue
 		var next:Array=_project(f.part,p+tangent*elapsed*speed)
 		var q:Vector3=next[0];var normal:Vector3=next[1]
 		if q.distance_to(p)<0.001:
 			if float(f.age)>0.42:
 				if _transfer(f,node,p):continue
-				emit.call(node.to_global(p+n*0.005),Vector3.DOWN,1,0.45,0.09);flows.remove_at(i)
+				emit.call(node.to_global(p+n*0.005),Vector3.DOWN,1,0.30,0.06);flows.remove_at(i)
 			continue
 		_paint(node,p,n,q,normal);f.p=q;f.normal=normal
 		if down.dot(normal)>0.38 and _transfer(f,node,q):continue
 		if down.dot(normal)>0.62 and float(f.age)>0.28:
-			emit.call(node.to_global(q+normal*0.005),Vector3.DOWN,1,lerpf(0.36,1.05,clampf((speed-0.28)/0.54,0.0,1.0)),0.10);flows.remove_at(i)
+			emit.call(node.to_global(q+normal*0.005),Vector3.DOWN,1,lerpf(0.25,0.60,clampf((speed-0.20)/0.28,0.0,1.0)),0.065);flows.remove_at(i)
 	uploaded_meshes=0
 	var processed:int=0
 	while not dirty_queue.is_empty() and processed<FLUSH_BUDGET:
