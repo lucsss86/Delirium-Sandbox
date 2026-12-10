@@ -17,6 +17,10 @@ func run()->void:
 	var route:Dictionary={"part":p,"visited":[upper.get_instance_id()],"hops":0}
 	assert(flow._transfer(route,upper,local))
 	assert(route.node.get_ref()==lower)
+	lower.set_meta("flow_cut",true)
+	var separated:Dictionary={"part":p,"visited":[upper.get_instance_id()],"hops":0}
+	assert(not flow._transfer(separated,upper,local))
+	lower.remove_meta("flow_cut")
 	flow._paint(upper,Vector3(0.12,0.03,0),Vector3.RIGHT,Vector3(0.12,0,0),Vector3.RIGHT)
 	var m:Dictionary=flow.marks[0];flow._flush(m)
 	upper.rotation.z=0.8
@@ -31,5 +35,12 @@ func run()->void:
 	var colors:PackedColorArray=state.wound.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
 	for c in colors:assert(is_equal_approx(c.a,1.0))
 	assert(FX.wound_profile(60).z<0.8)
+	var fx=FX.new(host);fx.poly=true
+	var neck:Dictionary=p.duplicate();neck.name="Neck"
+	fx.track_wound(upper,point,Vector3.RIGHT,neck)
+	assert(float(fx.wounds[0].power)>1.0)
+	fx.track_wound(upper,point,Vector3.RIGHT,neck,2.8)
+	assert(is_equal_approx(float(fx.wounds[0].power),2.8))
+	fx.clear()
 	print("PERSISTENT_SURFACE_AND_OPAQUE_WOUND_PASS segments=",m.segments.size()," backing vertices=",colors.size())
 	quit()

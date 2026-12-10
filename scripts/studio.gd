@@ -806,6 +806,7 @@ func _update_homer(id:int) -> void:
 			var q := Quaternion(frames[j+3],frames[j+4],frames[j+5],frames[j+6]).normalized()
 			# Local geometry axes are exactly the SDK's; only change the world basis.
 			nodes[i].transform = Transform3D(Basis(ZUP*q),Vector3(frames[j],frames[j+2],-frames[j+1]))
+			if nodes[i].has_meta("flow_cut") and not runtime.is_severed(id,i):nodes[i].remove_meta("flow_cut")
 		agents[id]["rendered_frames"]=frames
 	var blob:MeshInstance3D=agents[id].get("contact_shadow")
 	var shadow_due:bool=not agents[id].has("ao_frame") or Engine.get_physics_frames()-int(agents[id].get("ao_frame",0))>=(4 if OS.has_feature("mobile") else 2)

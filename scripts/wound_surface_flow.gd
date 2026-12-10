@@ -72,7 +72,7 @@ func _transfer(f:Dictionary,node:Node3D,p:Vector3)->bool:
 			var projected:Array=_project(info,other.to_local(probe))
 			var world:Vector3=other.to_global(projected[0])
 			var distance:float=world.distance_to(probe)
-			if distance>0.035 or world.y>origin.y+0.003 or world.distance_to(origin)>0.115:continue
+			if distance>0.080 or world.y>origin.y+0.003 or world.distance_to(origin)>0.115:continue
 			var score:float=distance+step*0.3
 			if score<best:best=score;chosen=other;landing=projected
 	if not is_instance_valid(chosen):return false

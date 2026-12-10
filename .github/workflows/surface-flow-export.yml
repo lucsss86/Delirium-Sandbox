@@ -1,4 +1,4 @@
-name: Export persistent surface-flow update
+name: Export tested persistent surface-flow update
 on:
   push:
     branches: [main]
