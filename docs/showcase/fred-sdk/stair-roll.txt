@@ -1,3 +1,0 @@
-RESULT stair-roll frames=210 travel=17.373384475708 body_contact=667 near=0 hands=153 min_up=-0.99594455957413 drop=10.7966429144144 rise=0.03268909454346 rotation=0.0 land=-1 balance=-1 stable=0 shot=false hp=200.0
-CHECK stairs descent/contact true
-SUITE failures=0

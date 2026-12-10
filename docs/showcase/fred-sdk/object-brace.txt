@@ -1,3 +1,0 @@
-RESULT object-brace frames=150 travel=3.09482312202454 body_contact=394 near=385 hands=17 min_up=0.97519129514694 drop=0.03424769639969 rise=0.02939891815186 rotation=0.0 land=-1 balance=-1 stable=0 shot=false hp=200.0
-CHECK object-brace object contact and displacement true
-SUITE failures=0

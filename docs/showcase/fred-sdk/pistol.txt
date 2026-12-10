@@ -1,3 +1,0 @@
-RESULT pistol frames=150 travel=0.68147921562195 body_contact=891 near=0 hands=189 min_up=0.78716903924942 drop=0.03665393590927 rise=0.02939891815186 rotation=0.0 land=-1 balance=-1 stable=0 shot=true hp=175.0
-CHECK pistol weapon ray and damage true
-SUITE failures=0

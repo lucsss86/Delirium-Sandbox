@@ -1,6 +1,0 @@
-<state name="PedestrianDoStartConversation" active="true" interruptable="false">
-
-  <behaviour name="SpawnConversationArea"/>
-  <behaviour name="UnsetWant" want="startconversation"/>
-
-</state>
