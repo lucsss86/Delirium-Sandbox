@@ -1,0 +1,43 @@
+name: Install verified cumulative PhoriaSandbox update
+on:
+  push:
+    branches: [sync-parkour-polish]
+    paths: [PhoriaSandbox-Cumulative-Sync.zip]
+permissions:
+  contents: write
+concurrency:
+  group: phoria-main-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify update archive
+        run: |
+          echo 'de8e3d51173fd68d004b989b55d9dbcd71e926624ec0aa4cc58c91e433533cd6  PhoriaSandbox-Cumulative-Sync.zip' | sha256sum -c -
+          cp PhoriaSandbox-Cumulative-Sync.zip "$RUNNER_TEMP/phoria-sync.zip"
+      - name: Apply exact files to unchanged main
+        run: |
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "2df902c7db6cd394c6046d274ece3ec3cb61d5b1"
+          git checkout -B main origin/main
+          python - <<'PY'
+          import zipfile, pathlib, os
+          z = zipfile.ZipFile(pathlib.Path(os.environ['RUNNER_TEMP'])/'phoria-sync.zip')
+          for entry in z.infolist():
+              p = pathlib.PurePosixPath(entry.filename)
+              if p.name == 'SYNC-README.txt': continue
+              assert not p.is_absolute() and '..' not in p.parts and p.parts[0] in ('scripts','assets','tests')
+              target = pathlib.Path(p)
+              target.parent.mkdir(parents=True, exist_ok=True)
+              target.write_bytes(z.read(entry))
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add scripts assets tests
+          git diff --cached --check
+          git commit -m "Synchronize authored parkour, directional locomotion, gun handling and camera controls"
+          git push origin HEAD:main
