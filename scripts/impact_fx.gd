@@ -4,12 +4,50 @@ extends RefCounted
 const MAX := 400
 const LIFE := 6.0
 const POOL_LIFE := 40.0
+const POLY_POOL_LIFE := 180.0
+const MAX_WOUNDS := 48
+const JET_DURATION := 0.62
+const RUNOFF_DURATION := 5.0
+const JET_LENGTH_MAX := 0.14
 const SIZE := 0.035
 const SPLAT := 0.3
 # Experimental: nominal 35 mm droplet produces a ~55 mm mark at normal incidence.
 const POLY_SPREAD := 0.055
 const POLY_MAX_VOLUME := 18.0
 var owner:Node3D
+var surface_flow=preload("res://scripts/wound_surface_flow.gd").new()
+var recycled:Array[MeshInstance3D]=[]
+func _acquire()->MeshInstance3D:
+	var node:MeshInstance3D
+	if recycled.is_empty():node=MeshInstance3D.new();owner.add_child(node)
+	else:node=recycled.pop_back()
+	node.transform=Transform3D.IDENTITY;node.show();return node
+func _recycle(node:MeshInstance3D)->void:
+	node.hide()
+	if recycled.size()<96:recycled.append(node)
+	else:node.queue_free()
+# Game-effect envelope: a brief long stream, rapid runoff, persistent drips.
+static func wound_profile(age:float)->Vector4:
+	var t:float=maxf(0.0,age)
+	var pressure:float=pow(maxf(0.0,1.0-t/JET_DURATION),2.2)
+	var runoff:float=1.0-smoothstep(JET_DURATION,RUNOFF_DURATION,t)
+	var slow:float=smoothstep(RUNOFF_DURATION,55.0,t)
+	return Vector4(pressure,lerpf(0.14,0.48,runoff),lerpf(0.42,2.4,slow),lerpf(0.06,0.10,runoff))
+func _surface_drip(at:Vector3,dir:Vector3,count:int,speed:float=0.20,volume:float=0.06)->void:
+	if not enabled or count<=0:return
+	emit(at,dir,count)
+	for k in range(maxi(0,drops.size()-count),drops.size()):
+		var d:Dictionary=drops[k];d.v=Vector3.DOWN*speed;d.volume=minf(float(d.volume),volume);d.node.scale=Vector3.ONE*pow(float(d.volume),1.0/3.0)
+func _jet_visual(d:Dictionary,velocity:Vector3)->void:
+	var node:MeshInstance3D=d.node
+	var diameter:float=pow(float(d.volume),1.0/3.0)
+	var length:float=lerpf(SIZE*diameter,float(d.get("stream_length",SIZE*diameter)),1.0-smoothstep(0.02,0.16,float(d.age)))
+	var stretch:float=maxf(1.0,length/maxf(0.001,SIZE*diameter))
+	var axis:Vector3=velocity.normalized()
+	if axis.length_squared()<0.01:axis=Vector3.DOWN
+	# A stretched low-poly parcel follows velocity; its volume stays unchanged.
+	node.basis=Basis(Quaternion(Vector3.UP,axis))
+	node.scale=Vector3(diameter/sqrt(stretch),diameter*stretch,diameter/sqrt(stretch))
 var enabled:=true
 var pools:=true
 var poly:bool=false
@@ -34,8 +72,8 @@ func emit(at:Vector3,dir:Vector3,count:int)->void:
 	if not enabled:return
 	for i in range(count):
 		if drops.size()>=MAX:
-			var oldest:Dictionary=drops.pop_front();oldest["node"].queue_free()
-		var node:=MeshInstance3D.new();node.mesh=poly_mesh if poly else mesh;node.material_override=shades[i%3];node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;owner.add_child(node);node.position=at
+			var oldest:Dictionary=drops.pop_front();_recycle(oldest["node"])
+		var node:=_acquire();node.mesh=poly_mesh if poly else mesh;node.material_override=shades[i%3];node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;node.position=at
 		var v:=dir.normalized()*randf_range(0.4,2.4)+Vector3(randf_range(-1,1),randf_range(0.3,1.5),randf_range(-1,1))
 		var volume:float=1.0
 		if poly:
@@ -70,32 +108,51 @@ func emit_blunt(at:Vector3,normal:Vector3,speed:float)->void:
 		tween.tween_property(spark,"scale",Vector3.ONE*0.15,0.18)
 	tween.tween_property(mat,"albedo_color:a",0.0,0.18)
 	tween.chain().tween_callback(root.queue_free)
-func track_wound(node:Node3D,point:Vector3,direction:Vector3)->void:
+func track_wound(node:Node3D,point:Vector3,direction:Vector3,part:Dictionary={})->void:
 	if not poly or not enabled or not is_instance_valid(node):return
-	if wounds.size()>=20:wounds.pop_front()
-	wounds.append({"body":weakref(node),"local":node.to_local(point),"dir":node.global_basis.inverse()*direction.normalized(),"time":4.0,"next":0.04,"jet":0.72})
+	surface_flow.start(node,part,point,wound_profile(0.0).y)
+	var local:Vector3=node.to_local(point)
+	for w in wounds:
+		if w.body.get_ref()==node and Vector3(w.local).distance_to(local)<0.035:
+			w.jet=JET_DURATION;w.age=0.0;w.next=0.0;w.flow_next=0.0;return
+	if wounds.size()>=MAX_WOUNDS:wounds.pop_front()
+	wounds.append({"body":weakref(node),"local":local,"dir":node.global_basis.inverse()*direction.normalized(),"age":0.0,"next":0.0,"jet":JET_DURATION,"part":part,"flow_next":0.12})
+func clear_wound(node:Node3D)->void:
+	for i in range(wounds.size()-1,-1,-1):
+		if wounds[i].body.get_ref()==node:wounds.remove_at(i)
+	surface_flow.clear_part(node)
 func _drips(dt:float)->void:
 	for i in range(wounds.size()-1,-1,-1):
 		var w:Dictionary=wounds[i];var node:Variant=w.body.get_ref()
-		w.time=float(w.time)-dt;w.next=float(w.next)-dt
-		if not poly or not enabled or w.time<=0.0 or not is_instance_valid(node):wounds.remove_at(i);continue
-		w.jet=maxf(0.0,float(w.get("jet",0.0))-dt)
+		w.age=float(w.age)+dt;w.next=float(w.next)-dt;w.flow_next=float(w.flow_next)-dt
+		if not is_instance_valid(node):wounds.remove_at(i);continue
+		# Toggling effects does not destroy a persistent wound source.
+		if not poly or not enabled:continue
+		var profile:Vector4=wound_profile(float(w.age))
+		if w.flow_next<=0.0:
+			# Fast moving surface ribbons during runoff; later retain the old sparse cadence.
+			w.flow_next=lerpf(0.14,1.2,smoothstep(JET_DURATION,RUNOFF_DURATION,float(w.age)))
+			if float(w.age)>RUNOFF_DURATION:w.flow_next=lerpf(1.2,5.0,smoothstep(RUNOFF_DURATION,55.0,float(w.age)))
+			surface_flow.start(node,w.part,node.to_global(w.local),profile.y)
+		w.jet=maxf(0.0,JET_DURATION-float(w.age))
 		if w.next<=0.0:
 			var at:Vector3=node.to_global(w.local)
 			var direction:Vector3=(node.global_basis*Vector3(w.dir)).normalized()
+			if direction.length_squared()<0.01:direction=Vector3.DOWN
 			if float(w.jet)>0.0:
-				w.next=0.065+randf()*0.03
-				emit(at+direction*0.012,direction,2)
-				for k in range(maxi(0,drops.size()-2),drops.size()):
-					var jet:Dictionary=drops[k];jet.v=direction*(1.2+3.0*float(w.jet))+Vector3.UP*0.12+Vector3(randf_range(-0.15,0.15),randf_range(-0.15,0.15),randf_range(-0.15,0.15))
-					jet["jet"]=true
+				w.next=lerpf(0.09,0.035,profile.x)
+				emit(at+direction*0.012,direction,2 if profile.x>0.35 else 1)
+				var count:int=2 if profile.x>0.35 else 1
+				for k in range(maxi(0,drops.size()-count),drops.size()):
+					var jet:Dictionary=drops[k]
+					jet.v=direction*lerpf(0.45,4.2,profile.x)+Vector3.DOWN*(1.0-profile.x)*0.45+Vector3(randf_range(-0.08,0.08),randf_range(-0.08,0.08),randf_range(-0.08,0.08))
+					jet["jet"]=true;jet["stream_length"]=lerpf(0.012,JET_LENGTH_MAX,profile.x)
+					_jet_visual(jet,jet.v)
 			else:
-				w.next=0.26+randf()*0.18
-				emit(at+Vector3.DOWN*0.018,Vector3.DOWN,1)
-				if not drops.is_empty():
-					var drip:Dictionary=drops.back();drip.v=Vector3.DOWN*0.20
-					drip.volume=minf(float(drip.volume),0.08)
-					drip.node.scale=Vector3.ONE*pow(float(drip.volume),1.0/3.0)
+				var runoff:float=1.0-smoothstep(JET_DURATION,RUNOFF_DURATION,float(w.age))
+				w.next=lerpf(profile.z,0.12,runoff)+randf()*lerpf(0.30,0.035,runoff)
+				if w.part.is_empty():_surface_drip(at+Vector3.DOWN*0.018,Vector3.DOWN,1,lerpf(0.20,0.85,runoff),profile.w)
+				# Valid body parts drain via the moving local-space surface route.
 func _ensure_poly_splats()->void:
 	if not poly_splats.is_empty():return
 	for i in range(8):poly_splats.append(_poly_splat(i))
@@ -131,10 +188,10 @@ func _pool_extent(d:Dictionary)->float:
 	return maxf(shape.x,shape.z)*0.49
 func _stamp(at:Vector3,normal:Vector3,heading:Vector3,dragging:bool)->void:
 	if drops.size()>=MAX:
-		var oldest:Dictionary=drops.pop_front();oldest.node.queue_free()
+		var oldest:Dictionary=drops.pop_front();_recycle(oldest.node)
 	_ensure_poly_splats()
-	var node:=MeshInstance3D.new();node.mesh=poly_splats[randi()%8];node.material_override=pool_material;node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	owner.add_child(node);node.global_position=at+normal*0.004
+	var node:=_acquire();node.mesh=poly_splats[randi()%8];node.material_override=pool_material;node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.global_position=at+normal*0.004
 	node.global_basis=_impact_basis(heading,normal)
 	var shape:=Vector3(0.035,1.0,0.11) if dragging else Vector3(0.035,1.0,0.065)
 	node.scale=shape
@@ -175,21 +232,22 @@ func _tracks(dt:float)->void:
 	tracks=active
 func tick(dt:float)->void:
 	_drips(dt)
+	surface_flow.tick(dt,_surface_drip,poly and enabled)
 	for i in range(drops.size()-1,-1,-1):
 		var d:Dictionary=drops[i]
 		var node:MeshInstance3D=d["node"]
 		d["age"]=float(d["age"])+dt
 		var landed:bool=d["landed"]
-		var life:float=POOL_LIFE if landed and pools else LIFE
+		var life:float=(POLY_POOL_LIFE if bool(d.get("poly",false)) else POOL_LIFE) if landed and pools else LIFE
 		if float(d["age"])>life or not enabled or (landed and not pools):
-			node.queue_free();drops.remove_at(i);continue
+			_recycle(node);drops.remove_at(i);continue
 		if not landed:
 			var v:Vector3=d["v"]+Vector3.DOWN*9.81*dt
 			var next:=node.position+v*dt
 			var hit:=owner.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(node.position,next))
 			if not hit.is_empty() or next.y<=0.003:
 				if not pools:
-					node.queue_free();drops.remove_at(i);continue
+					_recycle(node);drops.remove_at(i);continue
 				var at:Vector3=hit.get("position",Vector3(next.x,0.003,next.z))
 				var normal:Vector3=hit.get("normal",Vector3.UP)
 				if normal.length_squared()<0.0001:normal=Vector3.UP
@@ -226,15 +284,17 @@ func tick(dt:float)->void:
 							other.shape=Vector3(old_shape.x*growth,1.0,old_shape.z*growth)
 							target.position=target.position.lerp(node.position,incoming/(previous+incoming))
 							other.age=minf(float(other.age),2.0)
-							node.queue_free();drops.remove_at(i);break
-						if node.is_queued_for_deletion():continue
+							_recycle(node);drops.remove_at(i);break
+						if not node.visible:continue
 				else:
 					if splats.is_empty():
 						for variant_index in range(8):splats.append(_pixel_splat(variant_index))
 					node.mesh=splats[i%8]
 				node.material_override=pool_material
 				d["landed"]=true;d["v"]=Vector3.ZERO;d["age"]=0.0
-			else:node.position=next;d["v"]=v
+			else:
+				node.position=next;d["v"]=v
+				if bool(d.get("jet",false)) and d.has("stream_length"):_jet_visual(d,v)
 		else:
 			var spread:=0.35+0.65*(1.0-pow(1.0-clampf((float(d["age"])-0.3)/1.2,0,1),2.0))
 			var k:=SPLAT*spread*(0.35 if not pools else 1.0)*clampf(life-float(d["age"]),0.05,1)*sqrt(float(d.get("volume",1.0)))
@@ -242,7 +302,8 @@ func tick(dt:float)->void:
 				var shape:Vector3=d.get("shape",Vector3(POLY_SPREAD,1,POLY_SPREAD))
 				var settle:float=lerpf(0.75,1.0,smoothstep(0.0,0.24,float(d.age)))
 				var fade:float=clampf(life-float(d.age),0.05,1.0)
-				node.scale=Vector3(shape.x*settle*fade,0.15,shape.z*settle*fade)
+				var target_scale:=Vector3(shape.x*settle*fade,0.15,shape.z*settle*fade)
+				if not node.scale.is_equal_approx(target_scale):node.scale=target_scale
 				if not bool(d.get("trail",false)):
 					var normal:Vector3=d.get("normal",Vector3.UP)
 					# Downhill movement projected along the contacted face, with a new
@@ -256,7 +317,8 @@ func tick(dt:float)->void:
 				node.scale=Vector3(k,k,k)
 	_tracks(dt)
 func clear()->void:
-	for d in drops:d["node"].queue_free()
+	for d in drops:_recycle(d["node"])
+	surface_flow.clear()
 	drops.clear();wounds.clear();tracks.clear()
 
 # Same 12-pixel stepped splat idea as Delirium's splat_mesh. The original

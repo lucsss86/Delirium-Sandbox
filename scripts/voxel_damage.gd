@@ -63,7 +63,6 @@ func _is_dug(s:Dictionary,p:Vector3)->bool:
 	return i>=0 and s["dug"][i]!=0
 func hit(node:MeshInstance3D,part:Dictionary,at:Vector3,direction:Vector3,scale:float=1.0,mode:String="shot",blade:Vector3=Vector3.ZERO)->Dictionary:
 	if not is_instance_valid(node):return {}
-	if fx!=null:fx.track_wound(node,at,-direction)
 	var key:=node.get_instance_id()
 	if not states.has(key):
 		states[key]=_make(node,part)
@@ -112,6 +111,7 @@ func hit(node:MeshInstance3D,part:Dictionary,at:Vector3,direction:Vector3,scale:
 				if mode=="shot":break
 			t+=VOX*0.5
 	if not changed:return {}
+	if fx!=null:fx.track_wound(node,at,-direction,part)
 	s["alive"]=alive;s["dug"]=dug
 	if low_poly:
 		# Keep the authored skin, removing only triangles where persistent damage
@@ -174,6 +174,7 @@ func forget(node:MeshInstance3D)->void:
 	if is_instance_valid(node):_forget_id(node.get_instance_id())
 func clear(node:MeshInstance3D)->void:
 	if not is_instance_valid(node):return
+	if fx!=null:fx.clear_wound(node)
 	var key:=node.get_instance_id()
 	if not states.has(key):return
 	var s:Dictionary=states[key]
