@@ -198,7 +198,7 @@ func _resize(b:RigidBody3D,dims:Vector3)->void:
 		if child is CollisionShape3D:c=child;break
 	if c==null or m==null:return
 	dims=Vector3(clampf(dims.x,0.1,30),clampf(dims.y,0.1,30),clampf(dims.z,0.1,30))
-	if Construction.is_structure(kind) and Construction.anchored(b) or kind in Construction.FURNITURE:
+	if (Construction.is_structure(kind) and Construction.anchored(b)) or kind in Construction.FURNITURE:
 		Construction.rebuild(b,kind,dims,m.material_override)
 		if bool(b.get_meta("bounded_prop",false)):b.mass=Construction.mass_for(kind,dims)
 		return

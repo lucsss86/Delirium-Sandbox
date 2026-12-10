@@ -294,7 +294,8 @@ func _geometry_signature()->int:
 		if is_instance_valid(e["node"]) and not e["node"].has_meta("skate_floor_extension"):
 			data.append([e["node"].global_transform,e["half"]])
 	for prop in host.props:
-		if _bake_prop(prop):data.append([prop.global_transform,prop.get_meta("half")])
+		if _bake_prop(prop):
+			for section in host._prop_collision_parts(prop):data.append(section)
 	return hash(data)
 func _geometry()->Array:
 	var tri:=PackedFloat32Array();var rails:=PackedFloat32Array()
@@ -308,10 +309,11 @@ func _geometry()->Array:
 	var faces:Array=[[0,2,1,0,3,2],[4,5,6,4,6,7],[0,1,5,0,5,4],[3,7,6,3,6,2],[0,4,7,0,7,3],[1,2,6,1,6,5]]
 	var boxes:Array=host.static_boxes.duplicate()
 	for prop in host.props:
-		if _bake_prop(prop):boxes.append({"node":prop,"half":prop.get_meta("half")})
+		if _bake_prop(prop):
+			for section in host._prop_collision_parts(prop):boxes.append({"node":prop,"half":section[1],"transform":section[0]})
 	for e in boxes:
 		if not is_instance_valid(e["node"]) or e["node"].has_meta("skate_floor_extension"):continue
-		var h:Vector3=e["half"];var t:Transform3D=e["node"].global_transform
+		var h:Vector3=e["half"];var t:Transform3D=e.get("transform",e["node"].global_transform)
 		var p:Array=[Vector3(-h.x,-h.y,-h.z),Vector3(h.x,-h.y,-h.z),Vector3(h.x,h.y,-h.z),Vector3(-h.x,h.y,-h.z),Vector3(-h.x,-h.y,h.z),Vector3(h.x,-h.y,h.z),Vector3(h.x,h.y,h.z),Vector3(-h.x,h.y,h.z)]
 		for f in faces:
 			for k in [0,3]:_append_tri(tri,t*p[f[k]],t*p[f[k+1]],t*p[f[k+2]])

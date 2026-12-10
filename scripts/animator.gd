@@ -269,7 +269,7 @@ func leave()->void:
 			else:
 				host.runtime.animated(id,0)
 				if not host.runtime.is_dead(id):host.runtime.task(id,"balance" if not host.runtime.is_fallen(id) else "relax")
-		elif b["type"]=="prop" and is_instance_valid(b["node"]):b["node"].freeze=bool(frozen_before.get(k,false))
+		elif b["type"]=="prop" and is_instance_valid(b["node"]):b["node"].freeze=bool(b["node"].get_meta("map_geometry",false)) or bool(frozen_before.get(k,false))
 	entered=false;dragging=false;preview_camera=false;panel.hide();
 	if overlay!=null:overlay.clear()
 	host.running=prior_running;host.follow=prior_follow;host.free_move=prior_free_move
@@ -542,7 +542,9 @@ func _physics_start(k:String,key:Dictionary,prev:Variant)->void:
 		elif not task.is_empty():host.runtime.task(id,task)
 		if not str(key.get("message","")).is_empty():host.runtime.message(id,str(key["message"]))
 	elif b["type"]=="prop" and is_instance_valid(b["node"]):
-		var p:RigidBody3D=b["node"];p.freeze=false;p.sleeping=false
+		var p:RigidBody3D=b["node"]
+		if bool(p.get_meta("map_geometry",false)):p.freeze=true;return
+		p.freeze=false;p.sleeping=false
 		if prev is Transform3D:
 			p.linear_velocity=((p.global_position-prev.origin)*FRAME_RATE).limit_length(20.0)
 			var q:Quaternion=(p.global_transform.basis.get_rotation_quaternion()*prev.basis.get_rotation_quaternion().inverse()).normalized()

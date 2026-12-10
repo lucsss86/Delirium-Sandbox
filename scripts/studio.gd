@@ -1308,6 +1308,9 @@ func _physics_process(delta:float) -> void:
 		if release_after_pick:
 			release_after_pick = false
 			_end_pointer()
+	for p in props:
+		if is_instance_valid(p) and Construction.anchored(p) and not p.freeze:
+			p.freeze=true;p.linear_velocity=Vector3.ZERO;p.angular_velocity=Vector3.ZERO
 	if session_mode==3 and animator!=null:
 		animator.tick(delta);_prop_ao_tick(delta);return
 	_taxi_vehicle_tick(delta)

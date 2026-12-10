@@ -327,6 +327,8 @@ func pick(hit:Dictionary,actor:int,actor_distance:float)->void:
 		if actor<0 or actor==host.sandbox.hero or not host.sandbox.roles.has(actor) or (not hit.is_empty() and actor_distance>host.queued_ray_origin.distance_to(p)):_status("Aim at a non-player Homer");return
 		_create(chosen,null,null,p,p,actor);return
 	if body==null or not host.props.has(body):_status("Aim at a physical prop");return
+	if bool(body.get_meta("map_geometry",false)) and chosen not in ["Inspect","Remove module","Wire","Weld","Ball socket","Hinge","Slider","Spring","Rope","No collide","Distance sensor"]:
+		_status("Map geometry stays anchored; use Map Maker to edit it");return
 	if chosen in ["Inspect","Remove module","Wire"]:
 		var id:int=_body_module(body)
 		if id==0:_status("No attached module on this prop");return
@@ -339,7 +341,7 @@ func pick(hit:Dictionary,actor:int,actor_distance:float)->void:
 	match chosen:
 		"Freeze":body.freeze=true;return
 		"Unfreeze":body.freeze=false;return
-		"Mass":body.mass=clampf(absf(strength),0.1,1000.0);return
+		"Mass":body.mass=clampf(absf(strength),0.5,45.0) if bool(body.get_meta("bounded_prop",false)) else clampf(absf(strength),0.1,1000.0);return
 		"Gravity":body.gravity_scale=clampf(strength,-4.0,4.0);return
 		"Duplicate prop":host._spawn_prop(str(body.get_meta("kind","Crate")),p+Vector3.UP*0.3);return
 		"Remove prop":

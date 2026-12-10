@@ -134,7 +134,7 @@ func _category(cat:String)->void:
 	for c in category_cards.get_children():category_cards.remove_child(c);c.queue_free()
 	var names:Array={"Blocks":["Map block","Wall","Floor","Ceiling","Pillar","Stairs","Doorway","Window wall","Ramp","Platform","Sphere","Cylinder"],"Furniture":preload("res://scripts/construction_catalog.gd").FURNITURE,"Props":["Block","Heavy block","Crate","Barrel","Ball","Taxi"],"Entities":["Range target","Sandbox turret"],"Sources":["Damage block","Spike"]}[cat]
 	for kind in names:
-		var b:=_btn(category_cards,kind,_spawn.bind(kind));b.custom_minimum_size=Vector2(108,66);var icon_path:String="res://assets/ui/editor/"+str(kind).to_lower().replace(" ","_")+".svg";b.icon=load(icon_path) if ResourceLoader.exists(icon_path) else load("res://assets/ui/editor/box.svg");b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER;b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP;b.expand_icon=true
+		var b:=_btn(category_cards,kind,_spawn.bind(kind));b.custom_minimum_size=Vector2(108,66);var icon_path:String="res://assets/ui/editor/"+str(kind).to_lower().replace(" ","_")+".svg";b.icon=load(icon_path) if ResourceLoader.exists(icon_path) else (load("res://assets/ui/editor/box.svg") if ResourceLoader.exists("res://assets/ui/editor/box.svg") else null);b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER;b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP;b.expand_icon=true
 func _fly_hold(action:String,on:bool)->void:
 	if on:fly_held[action]=true
 	else:fly_held.erase(action)
