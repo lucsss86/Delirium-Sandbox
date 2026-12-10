@@ -28,6 +28,40 @@ var equipped := "Physgun"
 var fighter_loadout:="Fighter"
 var fighter_attack_count:=0
 var owned_guns:Dictionary={}
+var player_ammo:Dictionary={}
+var reload_state:Dictionary={}
+var ammo_owner:int=-1
+func _capacity(index:int)->int:
+	var name:String=str(studio.runtime.weapon_name(index)).to_lower() if index>=0 else "pistol"
+	if name.contains("deagle"):return 9
+	if name.contains("shotgun") or name.contains("baretta"):return 8
+	if name.contains("sniper") or name.contains("m40"):return 5
+	if name.contains("mp5") or name.contains("uzi") or name.contains("smg") or name.contains("rifle") or name.contains("ak47") or name.contains("m4"):return 30
+	return 17
+func ammo(index:int)->Dictionary:
+	if not player_ammo.has(index):player_ammo[index]={"mag":_capacity(index),"reserve":_capacity(index)*4,"capacity":_capacity(index)}
+	return player_ammo[index]
+func ammo_label()->String:
+	if studio.weapon_idx<0:return ""
+	var a:Dictionary=ammo(studio.weapon_idx)
+	return "RELOADING" if not reload_state.is_empty() else "%d / %d"%[a.mag,a.reserve]
+func consume_round(index:int)->bool:
+	if equipped!="Gun" or not reload_state.is_empty():return false
+	var a:Dictionary=ammo(index)
+	if int(a.mag)<=0:reload_weapon();return false
+	a.mag=int(a.mag)-1
+	return true
+func reload_phase()->float:
+	return clampf(float(reload_state.get("age",0.0))/maxf(0.01,float(reload_state.get("duration",1.0))),0.0,1.0)
+func _tick_reload(dt:float)->void:
+	if hero!=ammo_owner:
+		ammo_owner=hero;player_ammo.clear();reload_state.clear()
+	if reload_state.is_empty():return
+	if not _alive(hero) or equipped!="Gun" or studio.weapon_idx!=int(reload_state.index) or studio.recovery.shot_locked(hero) or studio.runtime.is_severed(hero,20):reload_state.clear();return
+	reload_state.age=float(reload_state.age)+dt
+	if float(reload_state.age)>=float(reload_state.duration):
+		var a:Dictionary=ammo(int(reload_state.index));var amount:int=mini(int(a.capacity)-int(a.mag),int(a.reserve));a.mag=int(a.mag)+amount;a.reserve=int(a.reserve)-amount;reload_state.clear()
+		studio._set_status("Reloaded: "+ammo_label())
 func firearm_owned(index:int)->void:
 	if index>=0:owned_guns[index]=true
 func melee_move(role:String,index:int)->String:
@@ -445,7 +479,6 @@ func fighter_attack(guard:bool=false)->bool:
 	return true
 
 func player_attack(armed:bool,screen:Vector2=Vector2.INF)->void:
-	if armed:return
 	if studio.taxi_drive or studio.taxi_holds.has(hero):return
 	if not armed and studio.session_mode==2:
 		if fighter_attack():return
@@ -491,6 +524,7 @@ func player_attack(armed:bool,screen:Vector2=Vector2.INF)->void:
 		studio.recovery.action(hero,name,studio.yaw)
 func tick(dt:float,move:Vector2)->void:
 	simulation_time+=dt;ai_clock+=dt
+	_tick_reload(dt)
 	player_tools.limit_camera_input()
 	if studio.session_mode==5 and equipped=="Gun" and _alive(hero) and not studio.free_move and not studio.taxi_drive and studio.weapon_idx>=0 and (not brain.blocked(hero) or studio.recovery.shot_locked(hero)):
 		var held:bool=studio.mouse_down or "Attack" in studio.control_touches.values()
@@ -656,15 +690,15 @@ func undo()->void:
 			studio._end_pointer();studio.props.erase(item[1]);item[1].queue_free();return
 
 func reload_weapon()->void:
-	if brain.physical(hero):return
-	if not _alive(hero) or studio.recovery.shot_locked(hero) or studio.recovery.rising(hero) or studio.recovery.action_states.has(hero):return
-	var name:String=str(studio.runtime.weapon_name(studio.weapon_idx)).to_lower() if studio.weapon_idx>=0 else "pistol"
-	var clip:="pistol_reload"
-	if name.contains("ak") or name.contains("rifle"):clip="rifle_reload"
-	elif name.contains("smg"):clip="smg_reload"
-	elif name.contains("shotgun"):clip="shotgun_reload"
-	studio._release_native_authority(hero)
-	studio.recovery.action(hero,clip)
+	if equipped!="Gun" or not _alive(hero) or studio.weapon_idx<0 or not reload_state.is_empty() or studio.recovery.shot_locked(hero):return
+	var a:Dictionary=ammo(studio.weapon_idx)
+	if int(a.mag)>=int(a.capacity) or int(a.reserve)<=0:return
+	var clip:String=_gun_clip("reload")
+	var duration:float=1.65 if clip=="pistol_reload" else 2.35 if clip=="shotgun_reload" else 2.1
+	reload_state={"index":studio.weapon_idx,"age":0.0,"duration":duration,"clip":clip}
+	brain.player_fire_pending=false;brain.player_fire_at=Vector3.INF
+	studio._set_status("Reloading")
+
 func throw_held()->void:
 	var direction:Vector3=-studio.cam.global_basis.z
 	if is_instance_valid(studio.drag_prop):
@@ -721,6 +755,7 @@ func equip_pickup(id:int,body:RigidBody3D)->void:
 	a["held_weapon_visual"]=body;a["held_weapon_index"]=int(body.get_meta("weapon_index"))
 	if id==hero:firearm_owned(int(body.get_meta("weapon_index")))
 func holster_player_weapons()->void:
+	reload_state.clear()
 	if not studio.agents.has(hero):return
 	var a:Dictionary=studio.agents[hero]
 	for key in ["held_weapon_visual","team_weapon","team_weapon_left"]:
@@ -742,7 +777,7 @@ func update_held_weapon(id:int)->void:
 	if not studio.agents.has(id) or not roles.has(id):return
 	if not _alive(id):drop_held_weapons(id);return
 	var weapon:int=role_weapon.get(id,-1)
-	if id==hero:weapon=-1
+	if id==hero:weapon=studio.weapon_idx if equipped=="Gun" else -1
 	var a:Dictionary=studio.agents[id]
 	if studio.runtime.is_severed(id,20):
 		var dropped:Variant=a.get("held_weapon_visual")

@@ -137,17 +137,15 @@ func first_person_visual_tick(dt:float)->void:
 	var using_viewmodel:bool=ready and (sandbox.equipped=="Fists" or gun_view or tool_view)
 	if not gun_view:_restore_fp_gun()
 	fp_weight=move_toward(fp_weight,1.0 if using_viewmodel else 0.0,dt*9.0)
-	# While ragdolling use the real limbs. Gun view offsets are visual only.
+	# While ragdolling use the real limbs. Armed viewmodels retain real hand/muzzle alignment.
 	if not using_viewmodel:
 		for i in [14,15,16,18,19,20]:
 			if fp_nodes.has(i) and is_instance_valid(fp_nodes[i]):fp_nodes[i].hide()
 			if fp_hidden.has(parts[i]):parts[i].show();fp_hidden.erase(parts[i])
 		return
 	var camera:Transform3D=host.cam.global_transform
-	# Move the visual gun and both visual arms as one group in camera space.
-	# The physical weapon body, muzzle calculation and native pose remain untouched.
+	# Armed arms and weapon share the same physical transform. No extra camera-space offset.
 	var gun_shift:=Vector3.ZERO
-	if tool_view:gun_shift=(camera.basis*Vector3(-0.025,0.0,-0.16))*fp_weight
 	if gun_view:
 		var visual:Node3D=null
 		for child in gun_body.get_children():
@@ -155,8 +153,7 @@ func first_person_visual_tick(dt:float)->void:
 		if visual!=null:
 			if fp_gun_mesh!=visual:
 				_restore_fp_gun();fp_gun_mesh=visual;fp_gun_rest=visual.position
-			gun_shift=(camera.basis*Vector3(-0.025,0.0,-0.16))*fp_weight
-			visual.position=fp_gun_rest+gun_body.global_basis.inverse()*gun_shift
+			visual.position=fp_gun_rest
 		else:_restore_fp_gun()
 	var adjusted:PackedFloat32Array=f.duplicate()
 	var moving:bool=off.core.mode in ["Walk","Run","Sprint"]
@@ -449,8 +446,6 @@ func visual_tick()->void:
 		var f:PackedFloat32Array=host.runtime.part_frames(sandbox.hero)
 		if f.size()==147:direction=host.offboard_sandbox.weapon_direction(f)
 	gun.global_transform=GripModel.grip_transform("physgun",hand.global_position,direction)
-	if first_person and host.session_mode==5 and host.offboard_sandbox.owns(sandbox.hero) and not host._xray_actor(sandbox.hero):
-		gun.global_position+=host.cam.global_basis*Vector3(-0.025,0.0,-0.16)*fp_weight
 	gun.show()
 	if sandbox.equipped=="Toolgun":
 		if not is_instance_valid(toolgun_model):

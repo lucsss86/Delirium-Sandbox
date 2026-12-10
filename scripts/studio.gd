@@ -1480,7 +1480,7 @@ func _rotation_tick(dt:float)->void:
 	if not is_instance_valid(rotation_pad):return
 	var placing:bool=catalog!=null and is_instance_valid(catalog.preview)
 	var held:bool=_holding()
-	rotation_pad.visible=session_mode==0 and not frontend_active and not ui_hidden and (placing or held)
+	rotation_pad.visible=session_mode==0 and free_move and not frontend_active and not ui_hidden and (placing or held)
 	rotation_pad.position=Vector2(maxf(90,ui_root.size.x-160),maxf(80,ui_root.size.y-230))
 	if not rotation_pad.visible:rotation_pad.clear();return
 	var axis:Vector3=rotation_pad.world_axis(cam)
@@ -1555,6 +1555,7 @@ func _process(delta:float) -> void:
 		var remaining:float=offboard_sandbox.getup_remaining() if session_mode==5 else 0.0
 		if absf(mobile_hud.getup_cooldown-remaining)>0.02 or (remaining==0.0 and mobile_hud.getup_cooldown>0.0):
 			mobile_hud.getup_cooldown=remaining;mobile_hud.queue_redraw()
+		if sandbox!=null and sandbox.equipped=="Gun" and player_mode:label=sandbox.ammo_label()
 		mobile_hud.update_context(str(sandbox.equipped) if sandbox!=null else "Physgun",tool,_holding(),sandbox!=null and sandbox.sprint,melee,label)
 		if sandbox!=null and sandbox.hero>=0:
 			var value:float=sandbox.brain.energy(sandbox.hero)
@@ -1774,9 +1775,18 @@ func _open_weapon_wheel()->void:
 	control_touches.clear();view_touches.clear();move_touch=-1;touch_stick=Vector2.ZERO
 	if mobile_hud!=null:mobile_hud.reset_controls()
 	sandbox.player_tools.set_fire(false);sandbox.brain.player_fire_pending=false
-	gesture_wheel.open_weapons({})
+	var guns:Array=[]
+	for i in range(runtime.weapon_count()):
+		var name:String=str(runtime.weapon_name(i))
+		if name.to_upper().trim_prefix("WEAPON_") in SandboxWeaponFX.SUPPORTED:guns.append([name.trim_prefix("WEAPON_").capitalize(),"Gun:"+str(i)])
+	gesture_wheel.open_weapons({"Guns":guns})
 func _select_wheel_weapon(key:String)->void:
-	if not player_mode or not sandbox._alive(sandbox.hero) or key not in ["Fists","Physgun","Toolgun"]:return
+	if not player_mode or not sandbox._alive(sandbox.hero):return
+	if key.begins_with("Gun:"):
+		var index:int=int(key.trim_prefix("Gun:"))
+		if index<0 or index>=runtime.weapon_count():return
+		sandbox.holster_player_weapons();sandbox.fighter_loadout="Fighter";weapon_idx=index;sandbox.firearm_owned(index);sandbox.ammo(index);_sandbox_tool("Hero shoot");return
+	if key not in ["Fists","Physgun","Toolgun"]:return
 	if offboard_sandbox!=null:
 		offboard_sandbox.melee_action.clear();offboard_sandbox.melee_queued=false;offboard_sandbox.gta_strike.clear();offboard_sandbox.gta_queued=false
 	sandbox.brain.finish(sandbox.hero);sandbox.holster_player_weapons();sandbox.fighter_loadout="Fighter"
@@ -2283,7 +2293,8 @@ func _set_tool(which:String) -> void:
 	_end_pointer()
 	if which!="Walk":_cancel_click_walk()
 	if player_mode and sandbox!=null:
-		if which in ["Shoot","Hero shoot","Melee"]:which="Hero melee"
+		if which=="Shoot":which="Hero shoot"
+		elif which=="Melee":which="Hero melee"
 		sandbox.equipped={"Hero shoot":"Gun","Hero melee":"Fists","Complex Mechanisms":"Toolgun","Attach Body Part":"Toolgun","Spawn Body Part":"Toolgun"}.get(which,"Physgun")
 	tool = which
 	if which=="Shoot":floating_aim=true
@@ -2478,7 +2489,7 @@ func _update_layout() -> void:
 		mobile_hud.offset_top=top_h
 		mobile_hud.offset_right=0
 		mobile_hud.offset_bottom=-bottom_h
-		mobile_hud.visible=(session_mode!=4 or free_move) and touch_hud and (free_move or taxi_drive or ((player_mode or session_mode==0) and not ui_hidden and not drawer.visible))
+		mobile_hud.visible=(session_mode!=4 or free_move) and touch_hud and (free_move or taxi_drive or (player_mode and not ui_hidden and not drawer.visible))
 		mobile_hud.freecam_mode=free_move
 		mobile_hud.taxi_mode=taxi_drive
 		mobile_hud.physical_mode=session_mode==2
@@ -4014,7 +4025,7 @@ func _sandbox_spawn(role:String)->void:
 	if not player_mode:_set_session(5)
 	if player_mode and sandbox!=null:sandbox.spawn(role,picked_floor if has_floor_point else Vector3.INF)
 func _sandbox_tool(which:String)->void:
-	if which in ["Hero shoot","Shoot"]:which="Hero melee"
+	if which=="Shoot":which="Hero shoot"
 	if not player_mode:_set_session(5)
 	if sandbox!=null:
 		if which!="Hero melee" and sandbox.fighter_loadout not in ["Fighter","Sheriff"] and sandbox._alive(sandbox.hero):

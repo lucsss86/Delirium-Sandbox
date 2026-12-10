@@ -1085,6 +1085,7 @@ func _armed_light_hit(victim:int,source:int,weapon:int,part:int,point:Vector3,di
 	return true
 func _shoot_ray(id:int,weapon:int,f:PackedFloat32Array,aim:Vector3=Vector3.ZERO)->bool:
 	if weapon<0 or weapon>=host.runtime.weapon_count() or f.size()!=147:return false
+	if id==sandbox.hero and not sandbox.consume_round(weapon):return false
 	var origin:Vector3=_p(f,20);var dir:Vector3=aim.normalized() if aim.length_squared()>0.01 else (origin-_p(f,19)).normalized()
 	if dir.length_squared()<0.01:return false
 	var muzzle:Vector3=origin+dir*sandbox.weapon_muzzle_distance(weapon)
@@ -1176,6 +1177,16 @@ func _prop_shot(body:RigidBody3D,point:Vector3,force:Vector3)->void:
 func _apply_gun_pose(id:int,f:PackedFloat32Array,at:Vector3,weapon:int,elapsed:float)->void:
 	if f.size()!=147 or host.runtime.is_severed(id,20):return
 	var out:PackedFloat32Array=f.duplicate()
+	if id==sandbox.hero and not sandbox.reload_state.is_empty():
+		var clip:String=str(sandbox.reload_state.clip)
+		if host.recovery.clips.has(clip):
+			var pose:PackedFloat32Array=host.recovery._sample(clip,sandbox.reload_phase())
+			if pose.size()==147:
+				var rig:Array=host.agents[id].rig
+				for i in range(13,21):
+					var par:int=rig[i].parent;var q:Quaternion=host.recovery._q(out,par)*host.recovery._q(pose,par).inverse()*host.recovery._q(pose,i)
+					host.recovery._write(out,i,host.recovery._p(out,i),q.normalized());sandbox.player_tools._reattach(out,out,rig,i,true)
+				gesture_drive(id,out,host.gun_aim_strength,0.0,0.0,true,true);return
 	var shoulder:=_p(f,18);var elbow:=_p(f,19);var hand:=_p(f,20)
 	var side:Vector3=(_p(f,18)-_p(f,14)).normalized()
 	var forward:Vector3=(at-shoulder).normalized()
@@ -1203,8 +1214,12 @@ func _apply_gun_pose(id:int,f:PackedFloat32Array,at:Vector3,weapon:int,elapsed:f
 			var j:Vector3=((goal-hand)*18.0-v*1.8).limit_length(2.3)*smoothstep(0.0,.20,elapsed)
 			host.runtime.impulse(id,20,hand,j);host.runtime.impulse(id,10,_p(f,10),-j)
 	if id!=sandbox.hero or not sandbox.player_tools.active():_look(id,at)
-func request_player_fire(_screen:Vector2)->void:
-	player_fire_pending=false;player_fire_at=Vector3.INF
+func request_player_fire(screen:Vector2)->void:
+	if not sandbox._alive(sandbox.hero) or sandbox.equipped!="Gun" or not sandbox.reload_state.is_empty():return
+	if host.weapon_idx<0:return
+	if int(sandbox.ammo(host.weapon_idx).mag)<=0:sandbox.reload_weapon();return
+	player_fire_pending=true;player_fire_deadline=time+0.65
+	player_fire_at=_camera_target(Vector2.INF if sandbox.player_tools.first_person else screen)
 func _camera_target(screen:Vector2=Vector2.INF)->Vector3:
 	if host.cam==null:return Vector3.ZERO
 	var vp:Vector2=host._view_point(screen) if screen.is_finite() and host._inside_view(screen) else Vector2(host.render_view.size)*0.5

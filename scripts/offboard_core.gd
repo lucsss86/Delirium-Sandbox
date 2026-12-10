@@ -133,7 +133,9 @@ func step(direction:Vector3,grounded:bool,normal:Vector3,sprint:bool,jump:bool,r
 			climb_time+=step_dt
 			var anchor:Vector3=ledge.anchor;var forward:Vector3=ledge.forward
 			var landing:Vector3=ledge.landing;var palms:Array=ledge.palms
-			var hang:Vector3=anchor-forward*0.34-Vector3.UP*1.60
+			var hang:Vector3=anchor-forward*0.40-Vector3.UP*1.60
+			var support:Dictionary=query.call(hang+Vector3.UP*0.45,hang-Vector3.UP*0.10,0.0)
+			if not support.is_empty() and Vector3(support.normal).y>0.65:hang.y=maxf(hang.y,float(support.position.y)+0.015)
 			var target:=hang;var weight:=1.0
 			var stage:String=mode;var progress:float=0.0;var elapsed:float=climb_time
 			yaw=atan2(forward.x,forward.z)
@@ -150,7 +152,7 @@ func step(direction:Vector3,grounded:bool,normal:Vector3,sprint:bool,jump:bool,r
 				"Mantle":
 					progress=clampf(climb_time/1.22,0.0,1.0)
 					# Load the arms, raise the body outside the edge, then shift over the top.
-					var raised:Vector3=anchor-forward*0.34+Vector3.UP*0.015
+					var raised:Vector3=anchor-forward*0.40+Vector3.UP*0.015
 					target=hang.lerp(raised,smoothstep(0.03,0.62,progress))
 					target=target.lerp(landing,smoothstep(0.62,0.98,progress))
 					weight=1.0-smoothstep(0.62,0.88,progress)
@@ -344,7 +346,7 @@ func clear_ledge(q:Callable,l:Dictionary)->bool:
 		if g.is_empty() or absf(g.position.y-l.landing.y)>0.06 or g.normal.y<0.95:return false
 		if not q.call(p+Vector3.UP*0.35,p+Vector3.UP*1.55,0.25).is_empty():return false
 	return q.call(l.anchor+Vector3.UP*0.65-forward*0.32,l.landing+Vector3.UP*0.65,0.22).is_empty()
-func find_ledge(q:Callable,feet:Vector3,d:Vector3)->Dictionary:
+func find_ledge(q:Callable,feet:Vector3,d:Vector3,low_vault:bool=false)->Dictionary:
 	var wall:Dictionary={}
 	# Chest-first, then lower/higher rays. This permits low obstacles and taller ledges.
 	for height in [1.15,0.65,1.65]:
@@ -367,5 +369,7 @@ func find_ledge(q:Callable,feet:Vector3,d:Vector3)->Dictionary:
 	var l:Dictionary={"anchor":anchor,"landing":landing,"forward":f,"palms":palms}
 	if not clear_ledge(q,l):return {}
 	var outside:Vector3=anchor-f*0.32
-	if not q.call(outside-Vector3.UP*1.25,outside+Vector3.UP*0.55,0.20).is_empty():return {}
+	var bottom:Vector3=outside-Vector3.UP*1.25
+	if low_vault:bottom.y=maxf(bottom.y,feet.y+0.23)
+	if not q.call(bottom,outside+Vector3.UP*0.55,0.20).is_empty():return {}
 	return l

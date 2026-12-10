@@ -35,7 +35,7 @@ static func grip_points(name:String)->Array:
 		"ak47":return [Vector3(0,-0.05,0.08),Vector3(0,-0.055,-0.16)]
 		"smg":return [Vector3(0,-0.05,0.06),Vector3(0,-0.065,-0.17)]
 		"sniper":return [Vector3(0,-0.06,-0.05),Vector3(0,-0.055,-0.20)]
-		"shotgun":return [Vector3(0,-0.055,0.04),Vector3(0,-0.05,-0.20)]
+		"shotgun":return [Vector3(0,-0.025,0.04),Vector3(0,-0.005,-0.23)]
 		"rpg":return [Vector3(0,-0.05,0.05),Vector3(0,-0.04,-0.18)]
 		_:return [Vector3(0,-0.045,0.045),Vector3(0,-0.05,-0.12)]
 static func aim_basis(direction:Vector3)->Basis:

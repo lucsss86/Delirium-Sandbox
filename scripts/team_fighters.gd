@@ -91,7 +91,8 @@ static func activate_grip(host,id:int,body:RigidBody3D,hand:int,f:PackedFloat32A
 
 static func clear_attachment(body:RigidBody3D)->void:
 	for key in ["palm_joint","palm_anchor"]:
-		var n:Variant=body.get_meta(key,null)
+		if not body.has_meta(key):continue
+		var n:Variant=body.get_meta(key)
 		if is_instance_valid(n):
 			if n is Joint3D:n.node_a=NodePath();n.node_b=NodePath()
 			n.queue_free()
@@ -106,7 +107,9 @@ static func grip_target(host,id:int,body:RigidBody3D,hand:int,f:PackedFloat32Arr
 		var desired:Vector3=Vector3.ZERO
 		var aim_point:=Vector3.INF
 		var off=host.offboard_sandbox
-		if id==host.sandbox.hero and off!=null and off.owns(id):desired=off.aim_direction
+		if id==host.sandbox.hero and off!=null and off.owns(id):
+			var model_name:String=str(host.runtime.weapon_name(int(body.get_meta("weapon_index"))))
+			return preload("res://scripts/floating_weapon.gd").grip_transform(model_name,at,off.aim_direction)
 		elif id==host.sandbox.hero and off!=null and host.session_mode==5 and host.recovery.shot_locked(id) and off.reaction_aim.is_finite():
 			aim_point=off.reaction_aim;desired=(aim_point-at).normalized()
 		elif not brain.blocked(id) and not host.runtime.is_fallen(id):

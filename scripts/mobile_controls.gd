@@ -186,6 +186,8 @@ func _layout()->void:
 		_add("Up",Vector2(x,y-gap),r)
 		_add("Down",Vector2(x,y),r)
 		_add("Camera",Vector2(x+direction*gap,y),r)
+		_add("Freeze",Vector2(x+direction*gap,y-gap),r)
+		_add("Taxi",Vector2(x+direction*gap*2.0,y),r)
 	elif sandbox_mode and physical_mode and equipped=="Fists" and not melee_weapon:
 		# The reserved bottom-left tab stack and side rail remain untouched.
 		var pr:float=minf(r*1.45,size.y*0.15)
@@ -196,12 +198,12 @@ func _layout()->void:
 		var hx:float=px+direction*(pr+hand_r+margin*0.45)
 		_add("RightHand",Vector2(hx,py+pr-hand_r),hand_r)
 		_add("LeftHand",Vector2(hx+direction*(hand_r*2.0+margin*0.45),py+pr-hand_r),hand_r)
-		_add("BothHands",Vector2(hx,py-pr-r*0.76),r*0.77)
-		_add("Guard",Vector2(px,py-pr-r*0.82),r*0.77)
+
+
 		_add("Equip",Vector2(hx+direction*(hand_r*2.0+margin*0.45),py-pr-r*0.76),r*0.77)
 		_add("Run",center+Vector2(0,-radius-r-margin*0.3),r*0.76)
 		_add("Jump",center+Vector2(-direction*(radius+r+margin*0.3),0),r*0.76)
-		_add("Crouch",center+Vector2(-direction*(radius+r+margin*0.3),-gap),r*0.76)
+
 		_add("Camera",Vector2(px,py-pr-r*2.65),r*0.70)
 	elif sandbox_mode and equipped=="Physgun":
 		_add("PhysFire",Vector2(x,y),r*1.08)
@@ -214,7 +216,7 @@ func _layout()->void:
 		_add("Camera",Vector2(x+direction*gap*2.0,y-gap),r*0.83)
 		_add("Run",center+Vector2(0,-radius-r-margin*0.3),r*0.76)
 		_add("Jump",center+Vector2(-direction*(radius+r+margin*0.3),0),r*0.76)
-		_add("Crouch",center+Vector2(-direction*(radius+r+margin*0.3),-gap),r*0.76)
+
 	elif sandbox_mode:
 		_add("Jump",Vector2(x,y),r)
 		_add("Run",Vector2(x+direction*gap,y),r)
@@ -223,17 +225,14 @@ func _layout()->void:
 		_add("Freeze" if equipped=="Physgun" else "Reload",Vector2(x,y-gap*2.0),r)
 		_add("Unfreeze" if equipped=="Physgun" else "Spawn",Vector2(x+direction*gap,y-gap*2.0),r)
 		_add("Camera",Vector2(x+direction*gap*2.0,y),r*0.82)
-		_add("Crouch",center+Vector2(-direction*(radius+r+margin*0.3),0),r*0.76)
+
 	else:
-		_add("Rise",Vector2(x,y),r)
-		_add("Camera",Vector2(x,y-gap),r)
-		_add("Freeze",Vector2(x+direction*gap,y),r*0.84)
-		_add("Unfreeze",Vector2(x+direction*gap,y-gap),r*0.84)
+		pass
 	# Physgun rotation is a dedicated contextual action above the joystick.
 	if not taxi_mode and not freecam_mode and sandbox_mode and equipped=="Physgun" and not actions.has("PhysFire"):
 		var at:=center-Vector2(0,radius+r+margin*0.65)
 		if at.y>=r+6:_add("Rotate" if holding else "Undo",at,r*0.86)
-	if not freecam_mode and not taxi_mode and not (sandbox_mode and (equipped=="Physgun" or (physical_mode and equipped=="Fists" and not melee_weapon))):
+	if sandbox_mode and not freecam_mode and not taxi_mode and not (sandbox_mode and (equipped=="Physgun" or (physical_mode and equipped=="Fists" and not melee_weapon))):
 		var taxi_at:=Vector2(x+direction*gap*2.0,y-gap*2.0)
 		if taxi_at.x>r and taxi_at.x<size.x-r:
 			_add("Taxi",taxi_at,r*0.85)
@@ -251,8 +250,8 @@ func _layout()->void:
 		_add("ActiveRagdoll",quick_center+Vector2(quick_gap*1.5,0),quick_r)
 		_add("Dive",quick_center+Vector2(quick_gap*2.5,0),quick_r)
 		_add("Ride",quick_center+Vector2(quick_gap*3.5,0),quick_r)
-		_add("PoseWheel",quick_center+Vector2(-quick_gap,quick_gap),quick_r)
-		_add("HoldPose",quick_center+Vector2(0,quick_gap),quick_r)
+
+
 		_add("Flight",quick_center+Vector2(quick_gap,quick_gap),quick_r)
 		_add("Layout",quick_center+Vector2(quick_gap*2.0,quick_gap),quick_r)
 		_add("GetUp",quick_center+Vector2(-quick_gap*2.0,quick_gap),quick_r)
@@ -275,7 +274,7 @@ func hit(screen:Vector2)->String:
 		var rotated:Vector2=d.rotated(-GlassUI.tilt(name))
 		if d.length()<=float(a[1])+5.0 or maxf(absf(rotated.x),absf(rotated.y))<=half:return name
 	var stick:Vector2=(local-center).rotated(-GlassUI.tilt("Move"))
-	if local.distance_to(center)<=radius+10.0 or maxf(absf(stick.x),absf(stick.y))<=radius*0.91+4.0:return "Move"
+	if (sandbox_mode or freecam_mode or taxi_mode) and (local.distance_to(center)<=radius+10.0 or maxf(absf(stick.x),absf(stick.y))<=radius*0.91+4.0):return "Move"
 	return ""
 func movement(screen:Vector2)->Vector2:
 	var v:=((screen-get_global_rect().position-center)/radius).limit_length(1.0)
@@ -337,7 +336,7 @@ func _draw()->void:
 	if not is_instance_valid(glass):return
 	glass.set_opacity(opacity)
 	glass.begin()
-	_draw_stick(center,radius,joystick,move_active)
+	if sandbox_mode or freecam_mode or taxi_mode:_draw_stick(center,radius,joystick,move_active)
 	for name in actions:
 		var a:Array=actions[name];var at:Vector2=a[0];var r:float=a[1]
 		var active:bool=pressed_actions.has(name) or (name=="Run" and sprinting)
