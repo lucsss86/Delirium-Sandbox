@@ -458,6 +458,47 @@ func pivot_feet(f:PackedFloat32Array,eligible:bool,yaw_step:float,dt:float)->Pac
 	f=subtree(f,pivot_foot,(swing_q*host.recovery._q(f,pivot_foot).inverse()).normalized(),r)
 	if u>=1.0:pivot_clock=-1.0
 	return f
+var mixamo_bank=preload("res://scripts/mixamo_motion.gd").new()
+func _motion_basis(v:Vector3)->Vector3:
+	var forward:=Vector3(sin(core.yaw),0,cos(core.yaw))
+	var side:Vector3=forward.cross(Vector3.UP).normalized()
+	return -side*v.x+Vector3.UP*v.y+forward*v.z
+func directional_stride(f:PackedFloat32Array,travel:Vector3,armed:bool,grounded:bool)->PackedFloat32Array:
+	if not grounded or travel.length_squared()<0.01:return f
+	var r:Array=host.agents[actor].rig
+	var forward:=Vector3(sin(core.yaw),0,cos(core.yaw));var horizontal:Vector3=core.horizontal(travel).normalized()
+	if horizontal.length_squared()<0.01:return f
+	var angle:float=clampf(forward.signed_angle_to(horizontal,Vector3.UP),-PI*0.48,PI*0.48)
+	for upper in [1,4]:
+		var foot:int=upper+2;var at:Vector3=sole(f,foot,r);var hip:Vector3=world(joint(f,upper,r))
+		var offset:Vector3=at-hip;var flat:Vector3=core.horizontal(offset)
+		var desired:Vector3=hip+offset+flat.rotated(Vector3.UP,angle)-flat
+		var ground:Dictionary=query(at+Vector3.UP*0.12,at-Vector3.UP*0.15,0.0)
+		if ground.is_empty() or at.y-float(ground.position.y)>0.07:
+			f=leg_ik(f,upper,desired,Vector3.UP,0.72,r,horizontal)
+	if not armed and host.sandbox.fighter_loadout=="Fighter" and gta_strike.is_empty() and melee_action.is_empty():
+		for upper in [14,18]:
+			var shoulder:Vector3=host.sandbox.brain._p(f,upper);var palm:Vector3=host.sandbox.brain._p(f,upper+2)
+			var flat:Vector3=core.horizontal(palm-shoulder)
+			f=arm(f,upper,palm+(flat.rotated(Vector3.UP,angle*0.40)-flat),Vector3.DOWN)
+	return f
+func mixamo_arm(f:PackedFloat32Array,name:String,phase:float,hand:int,weight:float)->PackedFloat32Array:
+	var sample:Array=mixamo_bank.sample(name,phase,hand==16,true)
+	if sample.size()!=2 or weight<=0.0:return f
+	var brain=host.sandbox.brain;var upper:int=hand-2
+	var shoulder:Vector3=brain._p(f,upper);var elbow:Vector3=brain._p(f,upper+1);var palm:Vector3=brain._p(f,hand)
+	var length:float=shoulder.distance_to(elbow)+elbow.distance_to(palm)
+	return arm(f,upper,palm.lerp(shoulder+_motion_basis(sample[0])*length,weight),_motion_basis(sample[1]))
+func mixamo_air(f:PackedFloat32Array,name:String,phase:float,weight:float)->PackedFloat32Array:
+	var r:Array=host.agents[actor].rig
+	for upper in [1,4]:
+		var sample:Array=mixamo_bank.sample(name,phase,upper==1)
+		if sample.size()!=2:continue
+		var hip:Vector3=world(joint(f,upper,r));var knee:Vector3=world(joint(f,upper+1,r));var ankle:Vector3=world(joint(f,upper+2,r))
+		var length:float=hip.distance_to(knee)+knee.distance_to(ankle)
+		var target:Vector3=sole(f,upper+2,r)+hip+_motion_basis(sample[0])*length-ankle
+		f=leg_ik(f,upper,target,Vector3.UP,weight,r,_motion_basis(sample[1]))
+	return f
 func lower_body_ik(f:PackedFloat32Array,eligible:bool,_normal:Vector3,root_step:Vector3,dt:float,yaw_step:float=0.0)->PackedFloat32Array:
 	turn_ik_weight=move_toward(turn_ik_weight,1.0 if eligible else 0.0,dt*8.0)
 	if not eligible or turn_ik_weight<=0.001 or core.slide.length()>1.1:return f
@@ -599,7 +640,12 @@ func melee_pose_tick(f:PackedFloat32Array,dt:float,allowed:bool)->PackedFloat32A
 		if phase>0.20 and phase<0.91 and not bool(melee_action.hit):_melee_sweep(body,seg,melee_action.previous,profile,role,move,dt)
 		melee_action.previous=seg
 		if phase>=1.0:melee_action.clear()
-	out=arm(out,hand-2,goal,side-Vector3.UP);Melee.align_hand(brain,out,hand,blade)
+	out=arm(out,hand-2,goal,side-Vector3.UP)
+	if not melee_action.is_empty():
+		var source:String="overhead" if str(melee_action.move)=="overhead" else "slash"
+		var u:float=clampf(float(melee_action.t)/float(melee_action.duration),0.0,1.0)
+		out=mixamo_arm(out,source,u,hand,smoothstep(0.0,0.18,u)*(1.0-smoothstep(0.72,1.0,u))*0.72)
+	Melee.align_hand(brain,out,hand,blade)
 	var other:int=36-hand
 	if is_instance_valid(Melee.weapon_body(host,actor,other)) and not host.runtime.is_severed(actor,other):
 		var other_goal:Vector3=brain._p(out,other-2)+dir*0.25-side*0.06-Vector3.UP*0.17
@@ -670,6 +716,23 @@ func request_gesture(kind:String)->void:
 func hud_tick()->void:
 	# The independent health CanvasLayer updates itself, including the death animation.
 	pass
+func _actor_slide(origin:Vector3,proposed:Vector3,dt:float)->Vector3:
+	var delta:Vector3=core.horizontal(proposed-origin)
+	if delta.length_squared()<0.000001:return proposed
+	var corrected:Vector3=delta
+	for other in host.agents:
+		if other==actor or not host.sandbox._alive(other):continue
+		var center:Vector3=host.runtime.center(other)
+		if absf(center.y-origin.y-0.75)>0.95:continue
+		var rel:Vector3=core.horizontal(origin-center);var normal:Vector3=rel.normalized()
+		if rel.length_squared()<0.0001:normal=-delta.normalized()
+		var clearance:float=0.43
+		if rel.length()<clearance+corrected.length()+0.04 and corrected.dot(normal)<0.0:
+			corrected-=normal*corrected.dot(normal)
+			if rel.length()<clearance:corrected+=normal*minf(clearance-rel.length(),dt*0.9)
+			var into:float=core.velocity.dot(normal)
+			if into<0.0:core.velocity-=normal*into
+	return origin+corrected+Vector3.UP*(proposed.y-origin.y)
 func query(a:Vector3,b:Vector3,radius:float)->Dictionary:
 	# Capsule sweeps approximated by a central ray and six offset rays. Native Homer is not a Godot collision body.
 	if a.distance_squared_to(b)<0.000001:return {}
@@ -795,9 +858,10 @@ func gta_punch_tick(f:PackedFloat32Array,dt:float,allowed:bool)->PackedFloat32Ar
 		if host.runtime.is_severed(actor,hand):hand=36-hand;clip="hero_melee_hook_l" if hand==16 else "base_melee_cross_r"
 		gta_queued=false
 		if not host.recovery.clips.has(clip) or host.runtime.is_severed(actor,hand):return f
-		var duration:float=clampf(float(host.recovery.clips[clip]["duration"])/brain.strike_pace(actor),0.34,1.45)
+		var authored:String="punch_a" if hand==20 else "punch_b"
+		var duration:float=clampf(mixamo_bank.duration(authored)/brain.strike_pace(actor),0.34,1.45)
 		brain.spend_strike(actor,12.0);gta_next_left=hand==20
-		gta_strike={"clip":clip,"hand":hand,"t":0.0,"duration":duration,"hit":false}
+		gta_strike={"clip":clip,"mixamo":authored,"hand":hand,"t":0.0,"duration":duration,"hit":false}
 	if gta_strike.is_empty():return f
 	var t:float=float(gta_strike.t)+dt;gta_strike.t=t
 	var phase:float=clampf(t/float(gta_strike.duration),0.0,1.0)
@@ -824,7 +888,9 @@ func gta_punch_tick(f:PackedFloat32Array,dt:float,allowed:bool)->PackedFloat32Ar
 	var palm:Vector3=brain._p(out,hand);var shoulder:Vector3=brain._p(out,upper);var elbow:Vector3=brain._p(out,upper+1)
 	var reach:float=shoulder.distance_to(elbow)+elbow.distance_to(palm)
 	var envelope:float=smoothstep(0.18,0.40,phase)*(1.0-smoothstep(0.61,0.85,phase))
-	out=arm(out,upper,palm.lerp(shoulder+view*reach*0.92,envelope*0.52),elbow-shoulder)
+	out=mixamo_arm(out,str(gta_strike.get("mixamo","punch_a")),phase,hand,w*0.88)
+	palm=brain._p(out,hand);shoulder=brain._p(out,upper);elbow=brain._p(out,upper+1)
+	out=arm(out,upper,palm.lerp(shoulder+view*reach*0.92,envelope*0.14),elbow-shoulder)
 	if phase>0.22 and phase<0.82 and not bool(gta_strike.hit):
 		# Reuse the existing physical swept-contact path and its one-hit guard.
 		emotes.action={"hit":false,"punch_hand":hand}
@@ -918,7 +984,7 @@ func parkour_pose(f:PackedFloat32Array,out:Dictionary)->PackedFloat32Array:
 func overlay(f:PackedFloat32Array,armed:bool,attached:bool,palms:Array,hand_weight:float,dt:float)->PackedFloat32Array:
 	var r:Array=host.agents[actor]["rig"]
 	var facing:float=wrapf(core.yaw+PI,-PI,PI)
-	var desired_yaw:float=clampf(wrapf(host.yaw-facing,-PI,PI),-PI/4 if armed else -deg_to_rad(75),PI/4 if armed else deg_to_rad(75))
+	var desired_yaw:float=clampf(wrapf(host.yaw-facing,-PI,PI),-deg_to_rad(65),deg_to_rad(65))
 	look.x=move_toward(look.x,desired_yaw,dt*10);look.y=move_toward(look.y,clampf(host.pitch,-deg_to_rad(70),deg_to_rad(84)),dt*9)
 	if attached or hand_weight>0.05:
 		if palms.size()==2:
@@ -926,9 +992,10 @@ func overlay(f:PackedFloat32Array,armed:bool,attached:bool,palms:Array,hand_weig
 				var upper:int=14 if k==0 else 18;var h:Vector3=world(host.recovery._p(f,upper+2));var goal:Vector3=h.lerp(palms[k],hand_weight)
 				f=arm(f,upper,goal,Vector3.DOWN)
 		return f
+	var head_yaw:float=clampf(look.x,-deg_to_rad(22),deg_to_rad(22))
+	var torso_yaw:float=clampf(look.x-head_yaw,-deg_to_rad(30),deg_to_rad(30))
+	for k in [7,9]:f=subtree(f,k,Quaternion(Vector3(0,0,1),torso_yaw*0.5),r)
 	if armed:
-		# Split the spine twist; no rotation of pelvis/leg subtrees. Aim pitch is shared by arms and head.
-		for k in [7,9]:f=subtree(f,k,Quaternion(Vector3(0,0,1),look.x*0.5),r)
 		# Use the actual authored aim chain, including shoulders, elbows and wrists.
 		# Physgun uses the two-handed rifle aim clip as an adapter (not a Skate clip).
 		var clip:String=host.sandbox._gun_clip("aim") if host.sandbox.equipped=="Gun" else "rifle_aim"
@@ -946,10 +1013,8 @@ func overlay(f:PackedFloat32Array,armed:bool,attached:bool,palms:Array,hand_weig
 					host.recovery._write(f,i,host.recovery._p(f,i),rot.normalized());host.sandbox.player_tools._reattach(f,f,r,i,true)
 		# Pitch is applied by aim_weapon_pose after transitions, so the displayed barrel and shot agree.
 
-	else:
-		# Head-only tracking. Rotate around neck/head anchors, not the chest or locomotion root.
-		var q:=Quaternion(Vector3(0,0,1),look.x)*Quaternion(Vector3(cos(facing),sin(facing),0),look.y)
-		f=subtree(f,12,q,r)
+	var q:=Quaternion(Vector3(0,0,1),head_yaw)*Quaternion(Vector3(cos(facing),sin(facing),0),look.y)
+	f=subtree(f,12,q,r)
 	return f
 func blend(a:PackedFloat32Array,b:PackedFloat32Array,t:float)->PackedFloat32Array:
 	if a.size()!=147 or b.size()!=147:return b
@@ -1013,7 +1078,7 @@ func tick(move:Vector2,dt:float)->void:
 	var forward:=Vector3(-sin(host.yaw),0,-cos(host.yaw));var right:=Vector3(cos(host.yaw),0,-sin(host.yaw))
 	var direction:Vector3=(forward*move.y+right*move.x).limit_length(1)
 	var melee_facing:bool=not armed and (gta_queued or not gta_strike.is_empty() or melee_queued or not melee_action.is_empty() or host.sandbox.fighter_loadout not in ["Fighter","Sheriff"])
-	var reverse:bool=(armed or melee_facing) and move.y< -0.12 and absf(move.y)>=absf(move.x)*0.6
+	var reverse:bool=move.y< -0.12 and absf(move.y)>=absf(move.x)*0.6
 	var ground:Dictionary=query(feet+Vector3.UP*0.22,feet-Vector3.UP*0.12,0.0)
 	var grounded:bool=core.ledge.is_empty() and not ground.is_empty() and ground.normal.y>0.5 and core.velocity.y<=0.01
 	if grounded:feet.y=ground.position.y
@@ -1034,7 +1099,7 @@ func tick(move:Vector2,dt:float)->void:
 				core.stairs_down=step_hit.position.y<feet.y
 	var was_air:bool=core.mode=="Air";var fall_speed:float=maxf(0,-core.velocity.y)
 	core.sandbox_turn=true
-	core.combat_facing=melee_facing
+	core.combat_facing=true
 	var old_yaw:float=core.yaw
 	var out:Dictionary=core.step(direction,grounded,normal,host.sandbox.sprint or PCBindings.down("sprint"),jump_requested,reverse,armed,wrapf(host.yaw+PI,-PI,PI),wall.get("normal",Vector3.ZERO),feet,query,climb_requested,release_requested,dt)
 	jump_requested=false;climb_requested=false;release_requested=false
@@ -1053,6 +1118,7 @@ func tick(move:Vector2,dt:float)->void:
 	if out.attached and (runtime.is_severed(id,16) or runtime.is_severed(id,20)):
 		core.ledge.clear();core.velocity=Vector3.ZERO;core.reach=0.0;core.cooldown=0.3;core.begin_air(feet,query,false)
 		out.attached=false;out.hand_weight=0.0;out.palms=[];out.mode="Air";out.clip=core.jump_clip;out.time=0.0;out.loop=false;next=feet
+	if not out.attached:next=_actor_slide(feet,next,dt)
 	var motion:Vector3=next-feet
 	if motion.length_squared()>0.000001:
 		var body_hit:Dictionary=query(feet+Vector3.UP*0.75,next+Vector3.UP*0.75,0.16)
@@ -1117,7 +1183,10 @@ func tick(move:Vector2,dt:float)->void:
 	if out.attached or (not armed and float(out.hand_weight)>0.05):f=parkour_pose(f,out)
 	# Normal locomotion remains on its existing authored clips and stance solver.
 	var stride_eligible:bool=grounded and loop and core.mode in ["Walk","Run","Sprint"] and not out.attached and not core.surface_stairs and not core.ground_thin and normal.y>0.90 and core.slide.length()<1.1 and wall.is_empty() and clip_blend>=blend_duration and root_step.length()>0.001
+	f=directional_stride(f,core.velocity,armed,stride_eligible)
 	f=stabilize_stride(f,root_step,stride_eligible,dt)
+	if not out.attached and core.mode=="Air" and core.velocity.y>0.0:f=mixamo_air(f,"jump",clampf(core.air_time/0.24,0.0,1.0),0.33)
+	if not out.attached and core.mode=="Land" and fall_speed>4.0:f=mixamo_air(f,"land",clampf(t/0.65,0.0,1.0),0.18)
 	var yaw_step:float=wrapf(core.yaw-old_yaw,-PI,PI)
 	var leg_grounded:bool=grounded and not out.attached and core.mode in ["Stand","Walk","Run","Sprint","Land"]
 	f=lower_body_ik(f,leg_grounded,normal,root_step,dt,yaw_step)

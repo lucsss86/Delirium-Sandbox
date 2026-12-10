@@ -424,7 +424,6 @@ func equip_fighter(role:String)->void:
 	if not Fighters.PROFILES.has(role):return
 	if studio.session_mode not in [2,5]:studio._set_session(5)
 	if studio.session_mode not in [2,5] or not _alive(hero):return
-	if studio.session_mode==5 and role not in ["Fighter","Sheriff"]:return
 	brain.finish(hero);drop_held_weapons(hero)
 	fighter_loadout=role;fighter_attack_count=0
 	if role=="Sheriff":
@@ -435,7 +434,7 @@ func equip_fighter(role:String)->void:
 	studio._set_status("Fighter loadout: "+role)
 
 func pickup_fighter_weapon()->void:
-	if studio.session_mode!=2 or not _alive(hero):return
+	if studio.session_mode not in [2,5] or not _alive(hero):return
 	var body:RigidBody3D=null;var best:float=1.6
 	var center:Vector3=studio.runtime.center(hero)
 	for prop in studio.props:

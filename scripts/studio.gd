@@ -1716,14 +1716,15 @@ func _open_weapon_wheel()->void:
 	for index in sandbox.owned_guns:
 		if index>=0 and index<runtime.weapon_count():guns.append([str(runtime.weapon_name(index)).trim_prefix("WEAPON_").capitalize(),"Gun:"+str(index)])
 	var groups:Dictionary={"Guns":guns}
-	if session_mode!=5:
-		groups["Blades"]=[["Knife","Knife"],["Axe","Axe"],["Katana","Katana"],["Spear","Lancer"],["Sword","Swordsman"],["Daggers","Ninja"]]
-		groups["Blunt"]=[["Bat","Bat"]]
+	groups["Blades"]=[["Knife","Knife"],["Axe","Axe"],["Katana","Katana"],["Spear","Lancer"],["Sword","Swordsman"],["Daggers","Ninja"],["Pick up melee","PickupMelee"]]
+	groups["Blunt"]=[["Bat","Bat"]]
 	gesture_wheel.open_weapons(groups)
 func _select_wheel_weapon(key:String)->void:
 	if not player_mode or not sandbox._alive(sandbox.hero):return
 	if offboard_sandbox!=null:
 		offboard_sandbox.melee_action.clear();offboard_sandbox.melee_queued=false;offboard_sandbox.gta_strike.clear();offboard_sandbox.gta_queued=false
+	if key=="PickupMelee":
+		sandbox.pickup_fighter_weapon();return
 	if key=="Pickup":
 		var picked:int=sandbox.pickup_player_gun()
 		if picked>=0:_select_wheel_weapon("Gun:"+str(picked))
@@ -1740,7 +1741,6 @@ func _select_wheel_weapon(key:String)->void:
 	elif key in ["Physgun","Toolgun"]:
 		sandbox.brain.finish(sandbox.hero);sandbox.holster_player_weapons();sandbox.fighter_loadout="Fighter";_sandbox_tool("Grab" if key=="Physgun" else "Complex Mechanisms")
 	elif sandbox.Fighters.PROFILES.has(key):
-		if session_mode==5 and key not in ["Fighter","Sheriff"]:return
 		if sandbox.fighter_loadout==key and is_instance_valid(agents[sandbox.hero].get("team_weapon")):return
 		sandbox.holster_player_weapons();sandbox.equip_fighter(key)
 func _open_sandbox_touch_editor()->void:
@@ -4115,7 +4115,10 @@ func _build_sandbox_tab()->void:
 		if sandbox!=null and sandbox.brains.has(selected):_set_status(sandbox.brain.situations.summary(selected)))
 	_heading(tab,"HERO COMBAT")
 	_button(tab,"Equip fists",_select_wheel_weapon.bind("Fists"))
-	_info(tab,"Player Sandbox: fists, guns, physgun and toolgun. Melee weapons remain available to NPC fighters.")
+	_heading(tab,"MELEE LOADOUTS")
+	for role in ["Fighter","Lancer","Swordsman","Berserk","Ninja","Knife","Axe","Katana","Bat"]:
+		_button(tab,"Equip "+role,func():sandbox.equip_fighter(role))
+	_button(tab,"Pick up nearby melee weapon",func():sandbox.pickup_fighter_weapon())
 	_button(tab,"Equip gun",_sandbox_tool.bind("Hero shoot"))
 	sandbox_weapon_picker=OptionButton.new();tab.add_child(sandbox_weapon_picker)
 	sandbox_weapon_picker.item_selected.connect(func(index):
