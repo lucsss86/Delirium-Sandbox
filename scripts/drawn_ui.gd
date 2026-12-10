@@ -15,6 +15,9 @@ var header_height:=40.0
 var tab_height:=170.0
 var long_press_seconds:=0.48
 const TOOL_RECTS={"Push":Rect2(0,27,70,69),"Shoot":Rect2(0,96,75,69),"Grab":Rect2(0,165,75,67),"Spawn":Rect2(0,232,75,68),"Walk":Rect2(0,300,75,65),"Look":Rect2(0,365,75,67),"Remove":Rect2(0,433,70,59),"Body Parts":Rect2(0,492,75,59),"Tools":Rect2(0,551,75,59)}
+const PRIMARY_TABS=["Scene","Character","Reactions"]
+const PRIMARY_Y=[612.0,648.0,684.0]
+const PRIMARY_H=34.0
 const TAB_Y=[554.0,594.0,632.0,672.0]
 const TAB_H=[36.0,36.0,37.0,37.0]
 func _init(studio)->void:host=studio
@@ -116,22 +119,31 @@ func layout(root:Control,is_hidden:bool)->void:
 	mode_name.add_theme_font_size_override("font_size",maxi(9,int(15*art_scale)))
 	_place(mode_name,Rect2(300,0,195,35))
 	var bottom_origin:float=root.size.y/art_scale-720.0
-	_place(controls["More"],Rect2(105,553+bottom_origin,37,37))
-	var i:=0
+	# Three permanent tabs fit below the Tools rail, even at minimum aspect.
+	# Parameters and every other secondary tab live exclusively inside +.
+	_place(controls["More"],Rect2(105,PRIMARY_Y[0]+bottom_origin,37,37))
+	var extra:=0
 	for name in tab_buttons:
-		var col:int=floori(float(i)/4.0);var row:int=i%4
-		var x:float=0.0 if col==0 else 147.0+float(col-1)*104.0
-		var b:Button=tab_buttons[name];_place(b,Rect2(x,TAB_Y[row]+bottom_origin,100,TAB_H[row]))
+		var b:Button=tab_buttons[name]
+		var primary:int=PRIMARY_TABS.find(name)
+		if primary>=0:
+			_place(b,Rect2(0,PRIMARY_Y[primary]+bottom_origin,100,PRIMARY_H))
+		else:
+			var col:int=floori(float(extra)/4.0);var row:int=extra%4
+			_place(b,Rect2(147.0+float(col)*104.0,TAB_Y[row]+bottom_origin,100,TAB_H[row]))
+			extra+=1
 		var text:Label=b.get_node("TabName");text.add_theme_font_size_override("font_size",maxi(9,int(13*art_scale)))
-		i+=1
 	if hidden:expanded=false
 	refresh()
 func refresh()->void:
 	if not is_instance_valid(overlay):return
-	var i:=0
+	var active_secondary:String=""
 	for name in tab_buttons:
-		var b:Button=tab_buttons[name];b.visible=i<4 or expanded or (host.dock_visible and host.drawer_tabs.current_tab==host.tab_index[name])
-		b.set_pressed_no_signal(host.dock_visible and host.drawer_tabs.current_tab==host.tab_index[name]);i+=1
+		var b:Button=tab_buttons[name];var active:bool=host.dock_visible and host.drawer_tabs.current_tab==host.tab_index[name]
+		b.visible=name in PRIMARY_TABS or expanded
+		b.set_pressed_no_signal(active)
+		if active and name not in PRIMARY_TABS:active_secondary=name
+	controls["More"].tooltip_text=("Close extra tabs" if expanded else "More tabs (+)") + (" • "+active_secondary if not active_secondary.is_empty() else "")
 	controls["Pause"].tooltip_text="Pause" if host.running else "Resume"
 	controls["Camera"].tooltip_text="Camera: "+("Free camera" if host.free_move else "Follow Homer")
 	controls["Mode"].tooltip_text="Choose gamemode: "+host.SESSION_NAMES[host.session_mode]
