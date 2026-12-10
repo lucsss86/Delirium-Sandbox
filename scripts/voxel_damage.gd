@@ -114,20 +114,11 @@ func hit(node:MeshInstance3D,part:Dictionary,at:Vector3,direction:Vector3,scale:
 	if not changed:return {}
 	s["alive"]=alive;s["dug"]=dug
 	if low_poly:
-		# Irregular surface geometry rather than exposed pixel-style faces.
-		var mark:=MeshInstance3D.new();var surf:=SurfaceTool.new();surf.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var normal:Vector3=-dir;var u:Vector3=normal.cross(Vector3.UP if absf(normal.y)<0.9 else Vector3.RIGHT).normalized();var v:Vector3=normal.cross(u)
-		var center:Vector3=local+normal*0.002
-		for k in range(10):
-			var a:float=TAU*float(k)/10.0;var b:float=TAU*float(k+1)/10.0
-			surf.set_normal(normal);surf.set_color(Color(0.30,0.02,0.025));surf.add_vertex(center)
-			for angle in [a,b]:
-				var rr:float=hole*(0.84+0.17*sin(angle*3.0+float(key%7)))
-				surf.set_normal(normal);surf.set_color(Color(0.55,0.04,0.05));surf.add_vertex(center+(u*cos(angle)+v*sin(angle))*rr)
-		mark.mesh=surf.commit();mark.material_override=wound_mat
-		var root:MeshInstance3D=s["wound"]
-		if root.get_child_count()>=12:root.get_child(0).queue_free()
-		root.add_child(mark)
+		# Reconstruct the actual remaining voxel volume as triangular geometry.
+		# The persistent alive/dug arrays and damage modes stay unchanged.
+		var skin_color:Color=node.material_override.albedo_color if node.material_override is StandardMaterial3D else Color.WHITE
+		var surface:ArrayMesh=preload("res://scripts/poly_voxel_surface.gd").build(s,VOX,skin_color)
+		node.mesh=ArrayMesh.new();s["wound"].mesh=surface
 		return {"exit":node.to_global(exit_local)} if has_exit and mode=="pierce" else {}
 	# The original retains undamaged smooth skin and removes triangles beside dug cells.
 	if not s["boxed"]:
