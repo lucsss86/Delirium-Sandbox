@@ -424,6 +424,7 @@ func equip_fighter(role:String)->void:
 	if not Fighters.PROFILES.has(role):return
 	if studio.session_mode not in [2,5]:studio._set_session(5)
 	if studio.session_mode not in [2,5] or not _alive(hero):return
+	if studio.session_mode==5 and role not in ["Fighter","Sheriff"]:return
 	brain.finish(hero);drop_held_weapons(hero)
 	fighter_loadout=role;fighter_attack_count=0
 	if role=="Sheriff":
@@ -434,7 +435,7 @@ func equip_fighter(role:String)->void:
 	studio._set_status("Fighter loadout: "+role)
 
 func pickup_fighter_weapon()->void:
-	if studio.session_mode not in [2,5] or not _alive(hero):return
+	if studio.session_mode!=2 or not _alive(hero):return
 	var body:RigidBody3D=null;var best:float=1.6
 	var center:Vector3=studio.runtime.center(hero)
 	for prop in studio.props:
@@ -629,6 +630,7 @@ func freeze_target(on:bool)->void:
 	if studio.drag_id>=0:selected_body=studio.drag_id;selected_prop=null
 	studio._end_pointer()
 	if is_instance_valid(selected_prop):
+		if bool(selected_prop.get_meta("map_geometry",false)):studio._set_status("Map geometry stays anchored");return
 		selected_prop.freeze=on
 		if not on:selected_prop.sleeping=false
 	elif studio.agents.has(selected_body):
@@ -642,6 +644,7 @@ func rotate_target(axis:Vector3,angle:float)->void:
 	if studio.drag_id>=0:selected_body=studio.drag_id;selected_prop=null
 	if is_instance_valid(selected_prop):
 		studio._end_pointer()
+		if bool(selected_prop.get_meta("map_geometry",false)):studio._set_status("Use Map Maker to rotate geometry");return
 		selected_prop.freeze=true
 		selected_prop.rotate(axis,angle)
 	elif studio.agents.has(selected_body):
@@ -678,7 +681,7 @@ func throw_held()->void:
 func unfreeze_all()->void:
 	studio._end_pointer()
 	for p in studio.props:
-		if is_instance_valid(p):p.freeze=false;p.sleeping=false
+		if is_instance_valid(p) and not bool(p.get_meta("map_geometry",false)):p.freeze=false;p.sleeping=false
 	for id in studio.recovery.frozen.keys():studio.recovery.freeze(id,false)
 
 func weapon_muzzle_distance(weapon:int)->float:

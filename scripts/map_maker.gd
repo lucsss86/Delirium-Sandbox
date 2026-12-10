@@ -1,7 +1,8 @@
 extends RefCounted
 ## Editable scene objects share Godot prop bodies and native NM collision proxies.
 const FOLDER="user://maps/"
-const SHAPES=["Box","Sphere","Cylinder","Ramp","Spike","Damage block","Range target","Sandbox turret","Platform","Taxi"]
+const Construction=preload("res://scripts/construction_catalog.gd")
+const SHAPES=["Box","Sphere","Cylinder","Ramp","Spike","Damage block","Range target","Sandbox turret","Platform","Taxi","Map block","Wall","Floor","Ceiling","Pillar","Stairs","Doorway","Window wall"]
 var host
 var panel:VBoxContainer
 var standalone:bool=false
@@ -77,7 +78,9 @@ func build(tab:VBoxContainer)->void:
 	_btn(tab,"Apply position / rotation / size",apply_transform)
 	color_edit=ColorPickerButton.new();tab.add_child(color_edit);color_edit.color_changed.connect(set_color)
 	mass_edit=_number(tab,"Mass (kg)",0.1,3000,10,0.1);_btn(tab,"Apply mass",func():
-		if _valid():selected.mass=mass_edit.value;_edited())
+		if _valid():
+			if Construction.anchored(selected):_note("Map geometry is permanently anchored");return
+			selected.mass=clampf(mass_edit.value,0.5,45.0) if bool(selected.get_meta("bounded_prop",false)) else mass_edit.value;_edited())
 	_btn(grid,"Freeze",set_frozen.bind(true));_btn(grid,"Unfreeze",set_frozen.bind(false))
 	_btn(grid,"Float",set_float.bind(true));_btn(grid,"Gravity",set_float.bind(false))
 	_btn(grid,"Duplicate",duplicate_selected);_btn(grid,"Delete",delete_selected)
@@ -164,13 +167,13 @@ func spawn_selected()->void:
 	var b:RigidBody3D=spawn_geometry(shape_picker.get_item_text(shape_picker.selected),at)
 	if b!=null:select(b);refresh();_edited()
 func spawn_geometry(kind:String,at:Vector3)->RigidBody3D:
-	if not _box_budget(5 if kind=="Taxi" else 1):_note("Native collision budget reached");return null
+	if not _box_budget(Construction.count_for(kind)):_note("Native collision budget reached");return null
 	if kind=="Taxi":
 		var count:int=host.props.size();host._spawn_taxi(at)
 		return host.props.back() if host.props.size()>count else null
 	var b:=RigidBody3D.new();b.mass=12;b.freeze=true;b.freeze_mode=RigidBody3D.FREEZE_MODE_KINEMATIC;b.continuous_cd=true
 	var mat:=PhysicsMaterial.new();mat.friction=1.0;mat.rough=true;b.physics_material_override=mat
-	var dims:Vector3=Vector3.ONE
+	var dims:Vector3=Construction.dimensions(kind) if Construction.is_structure(kind) else Vector3.ONE
 	match kind:
 		"Ramp":dims=Vector3(3,0.35,4)
 		"Platform":dims=Vector3(4,0.35,4)
@@ -195,6 +198,11 @@ func _resize(b:RigidBody3D,dims:Vector3)->void:
 		if child is CollisionShape3D:c=child;break
 	if c==null or m==null:return
 	dims=Vector3(clampf(dims.x,0.1,30),clampf(dims.y,0.1,30),clampf(dims.z,0.1,30))
+	if Construction.is_structure(kind) and Construction.anchored(b) or kind in Construction.FURNITURE:
+		Construction.rebuild(b,kind,dims,m.material_override)
+		if bool(b.get_meta("bounded_prop",false)):b.mass=Construction.mass_for(kind,dims)
+		return
+	if bool(b.get_meta("bounded_prop",false)):b.mass=Construction.mass_for(kind,dims)
 	if kind in ["Sphere","Ball","Wrecking ball","Small ball","Large ball"]:
 		var diameter:float=maxf(dims.x,maxf(dims.y,dims.z));dims=Vector3.ONE*diameter
 		var sh:=SphereShape3D.new();sh.radius=diameter*0.5;c.shape=sh
@@ -233,13 +241,19 @@ func set_color(value:Color)->void:
 	if updating or not _valid():return
 	var m:MeshInstance3D=_mesh(selected)
 	if m==null:return
-	var mat:=StandardMaterial3D.new();mat.albedo_color=value;m.material_override=mat;_edited()
+	var mat:=StandardMaterial3D.new();mat.albedo_color=value;m.material_override=mat
+	if selected.has_meta("construction_parts"):
+		for child in selected.get_children():
+			if child is MeshInstance3D and not child.is_in_group("showcase_contact_ao"):child.material_override=mat
+	_edited()
 func set_frozen(v:bool)->void:
 	if _valid():
+		if Construction.anchored(selected):selected.freeze=true;selected.set_meta("editor_frozen",true);_note("Map geometry stays anchored");return
 		if standalone:selected.set_meta("editor_frozen",v)
 		selected.freeze=true if standalone else v;selected.sleeping=false;_edited()
 func set_float(v:bool)->void:
 	if _valid():
+		if Construction.anchored(selected):_note("Map geometry stays anchored");return
 		selected.gravity_scale=0.0 if v else 1.0
 		if standalone:selected.set_meta("editor_frozen",false)
 		selected.freeze=standalone;selected.sleeping=false;_edited()
@@ -341,7 +355,7 @@ func apply_motion()->void:
 	if mode==2:m["a"]=_transform(selected)
 	selected.remove_meta("map_velocity");selected.remove_meta("map_angular")
 	m["mode"]=mode;m["axis"]=spin_axis.selected;m["seconds"]=seconds_edit.value;m["speed"]=speed_edit.value;selected.set_meta("map_motion",m);selected.set_meta("map_elapsed",0.0);selected.set_meta("map_waypoint",0)
-	selected.freeze=mode in [1,2];selected.sleeping=false;_edited();_note("Motion settings applied")
+	selected.freeze=Construction.anchored(selected) or mode in [1,2];selected.sleeping=false;_edited();_note("Motion settings applied")
 func owns_motion(b:Variant)->bool:return is_instance_valid(b) and int(b.get_meta("map_motion",{}).get("mode",0))>0
 func reset_motion()->void:
 	for b in host.props:
@@ -435,23 +449,28 @@ func _hazard(b:RigidBody3D)->void:
 func describe(b:RigidBody3D)->Dictionary:
 	var row:Dictionary=_transform(b);var mesh:MeshInstance3D=_mesh(b);var color:Color=Color(0.5,0.5,0.5)
 	if mesh!=null and mesh.material_override is StandardMaterial3D:color=mesh.material_override.albedo_color
-	row.merge({"id":_id(b),"kind":str(b.get_meta("kind","Box")),"geometry":bool(b.get_meta("map_geometry",false)),"size":_v(b.get_meta("half",Vector3.ONE*0.5)*2.0),"mass":b.mass,"frozen":bool(b.get_meta("editor_frozen",b.freeze)),"gravity":b.gravity_scale,"color":[color.r,color.g,color.b,color.a],"motion":b.get_meta("map_motion",{}).duplicate(true),"power":float(b.get_meta("map_power",10.0)),"weapon":int(b.get_meta("weapon_index",-1))},true)
+	row.merge({"id":_id(b),"kind":str(b.get_meta("kind","Box")),"geometry":bool(b.get_meta("map_geometry",false)),"size":_v(b.get_meta("half",Vector3.ONE*0.5)*2.0),"mass":b.mass,"frozen":Construction.anchored(b) or bool(b.get_meta("editor_frozen",b.freeze)),"gravity":b.gravity_scale,"color":[color.r,color.g,color.b,color.a],"motion":b.get_meta("map_motion",{}).duplicate(true),"power":float(b.get_meta("map_power",10.0)),"weapon":int(b.get_meta("weapon_index",-1))},true)
 	return row
 func restore(row:Dictionary)->RigidBody3D:
 	var kind:String=str(row.get("kind","Box"));var at:Vector3=_vec(row.get("position",[])).clamp(Vector3(-99,-10,-99),Vector3(99,99,99));var b:RigidBody3D
-	if not _box_budget(5 if kind=="Taxi" else 1):return null
-	if bool(row.get("geometry",false)) or kind in SHAPES:b=spawn_geometry(kind,at)
+	if not _box_budget(Construction.count_for(kind)):return null
+	if bool(row.get("geometry",false)) or (kind in SHAPES and not row.has("geometry")):b=spawn_geometry(kind,at)
 	else:
 		var count:int=host.props.size()
 		if kind=="Gun":host._spawn_weapon(int(row.get("weapon",-1)),at)
 		else:host._spawn_prop(kind,at)
 		if host.props.size()>count:b=host.props.back()
 	if not is_instance_valid(b):return null
-	b.global_transform=_decode(row);b.global_position=at;b.freeze=bool(row.get("frozen",true));b.gravity_scale=clampf(float(row.get("gravity",1.0)),0.0,2.0);b.mass=clampf(float(row.get("mass",12.0)),0.1,3000.0)
+	b.global_transform=_decode(row);b.global_position=at;b.freeze=Construction.anchored(b) or bool(row.get("frozen",true));b.gravity_scale=clampf(float(row.get("gravity",1.0)),0.0,2.0);b.mass=clampf(float(row.get("mass",12.0)),0.5,45.0) if bool(b.get_meta("bounded_prop",false)) else clampf(float(row.get("mass",12.0)),0.1,3000.0)
 	if kind not in ["Taxi","Gun"]:_resize(b,_vec(row.get("size",[]),Vector3.ONE))
+	if Construction.anchored(b):b.set_meta("editor_frozen",true);b.freeze=true
+	if bool(b.get_meta("bounded_prop",false)):b.mass=clampf(float(row.get("mass",b.mass)),0.5,45.0)
 	var rgba:Variant=row.get("color",[]);var mesh:MeshInstance3D=_mesh(b)
 	if rgba is Array and rgba.size()==4 and mesh!=null and kind!="Taxi":
 		var material:=StandardMaterial3D.new();material.albedo_color=Color(float(rgba[0]),float(rgba[1]),float(rgba[2]),float(rgba[3]));mesh.material_override=material
+		if b.has_meta("construction_parts"):
+			for child in b.get_children():
+				if child is MeshInstance3D and not child.is_in_group("showcase_contact_ao"):child.material_override=material
 	var motion:Variant=row.get("motion",{})
 	if motion is Dictionary:b.set_meta("map_motion",motion.duplicate(true))
 	b.set_meta("map_power",clampf(float(row.get("power",10.0)),0,50))
@@ -519,7 +538,7 @@ func restore_data(data:Dictionary,open_panel:bool=false)->bool:
 		if not _valid_row(row):_note("Invalid object record");return false
 		var key:String=str(row.get("id",""))
 		if key.is_empty() or ids.has(key):_note("Duplicate/missing map object ID");return false
-		ids[key]=true;sections+=5 if row.get("kind","")=="Taxi" else 1
+		ids[key]=true;sections+=Construction.count_for(str(row.get("kind","")))
 		if row.get("kind","")=="Taxi":taxis+=1
 		if not row.get("motion",{}) is Dictionary:_note("Invalid motion record");return false
 	if sections>64 or taxis>4:_note("Map exceeds native collision / taxi budget");return false

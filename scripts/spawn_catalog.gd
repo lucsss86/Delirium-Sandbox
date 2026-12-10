@@ -214,6 +214,7 @@ func _category(name:String)->void:
 					if n.to_lower() not in ["unarmed","fist","fists"]:_item(n,{"kind":"gun","weapon":i,"name":n})
 		"Objects":
 			for obj in OBJECTS:_item(obj,{"kind":"prop","name":obj})
+			for obj in preload("res://scripts/construction_catalog.gd").FURNITURE:_item(obj,{"kind":"prop","name":obj})
 			_item("Fire",{"kind":"fire","name":"Fire"})
 		"Animals":
 			if host.runtime!=null:

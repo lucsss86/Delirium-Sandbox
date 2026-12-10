@@ -871,8 +871,11 @@ func _can_add_prop(extra:int=1)->bool:
 		if is_instance_valid(b):count+=_prop_collision_parts(b).size()
 	return count+extra<=64
 
+const Construction=preload("res://scripts/construction_catalog.gd")
 func _spawn_prop(kind:String,at:Vector3=Vector3.INF) -> void:
-	if not _can_add_prop(5 if kind in ["Taxi","Police cruiser"] else 1):
+	if Construction.is_structure(kind) and kind!="Pillar":
+		_set_status("Permanent geometry is available in Map Maker only");return
+	if not _can_add_prop(Construction.count_for(kind)):
 		_set_status("Prop limit reached")
 		return
 	if kind in ["Taxi","Police cruiser"]:
@@ -886,7 +889,7 @@ func _spawn_prop(kind:String,at:Vector3=Vector3.INF) -> void:
 		"Crate": size = Vector3.ONE*0.65; mass = 12.0; color = Color(0.69,0.46,0.25)
 		"Barrel": size = Vector3(0.58,0.88,0.58); mass = 24.0; color = Color(0.24,0.4,0.65)
 		"Wrecking ball": size = Vector3.ONE; mass = 110.0; color = Color(0.19,0.22,0.26)
-		"Heavy block": size = Vector3(1.0,0.8,0.8); mass = 65.0; color = Color(0.4,0.45,0.49)
+		"Heavy block": size = Vector3(1.0,0.8,0.8); mass = 32.0; color = Color(0.4,0.45,0.49)
 		"Ramp": size = Vector3(1.4,0.25,2.4); mass = 35.0; color = Color(0.55,0.57,0.59)
 		"Small ball": size=Vector3.ONE*0.24;mass=0.6;color=Color(0.92,0.74,0.22)
 		"Concrete slab": size=Vector3(1.6,0.22,0.85);mass=95.0;color=Color(0.5,0.51,0.53)
@@ -909,8 +912,13 @@ func _spawn_prop(kind:String,at:Vector3=Vector3.INF) -> void:
 		"Servo housing":size=Vector3(0.22,0.25,0.22);mass=3.0;color=Color(0.29,0.48,0.62)
 		"Battery pack":size=Vector3(0.42,0.25,0.32);mass=6.0;color=Color(0.26,0.55,0.42)
 		"Solar panel":size=Vector3(1.2,0.07,0.8);mass=8.0;color=Color(0.14,0.23,0.48)
+	if Construction.is_dynamic(kind):
+		size=Construction.dimensions(kind);mass=Construction.mass_for(kind,size)
+		if kind in Construction.FURNITURE:color=Color(0.62,0.46,0.33)
 	var b := RigidBody3D.new()
 	b.mass = mass
+	if Construction.is_dynamic(kind):
+		b.set_meta("bounded_prop",true);b.linear_damp=0.45;b.angular_damp=0.75
 	var surface:=PhysicsMaterial.new();surface.friction=1.0;surface.rough=true
 	b.physics_material_override=surface
 	b.continuous_cd = true
@@ -946,6 +954,7 @@ func _spawn_prop(kind:String,at:Vector3=Vector3.INF) -> void:
 		var back:=MeshInstance3D.new();var back_mesh:=BoxMesh.new();back_mesh.size=Vector3(0.55,0.56,0.10);back.mesh=back_mesh;back.position=Vector3(0,0.34,0.22);back.material_override=mi.material_override;b.add_child(back)
 	if kind in ["Robot chassis","Robot limb","Turret mount"]:preload("res://scripts/robot_visuals.gd").dress(b,kind,mi)
 	if kind == "Ramp": b.rotation.x = -0.25
+	if kind in Construction.FURNITURE:Construction.rebuild(b,kind,size,mi.material_override)
 	props.append(b)
 	_attach_prop_shadow(b)
 	if sandbox!=null:sandbox.undo_stack.append(["prop",b])
@@ -1055,6 +1064,52 @@ func _sync_static_mesh()->void:
 	box_cache_count=-1
 	if not native_static_mesh:_set_status("Native mesh setup failed; using existing box contacts (XL outer ground unavailable)")
 
+# The native box ABI has no per-prop mass. Give movable props bounded
+# reciprocal impulses from native contacting parts; retain the actual native solver.
+func _bounded_prop_contacts(dt:float)->void:
+	var movable:Array[RigidBody3D]=[]
+	for p in props:
+		if not is_instance_valid(p) or p.freeze or not bool(p.get_meta("bounded_prop",false)):continue
+		p.mass=clampf(p.mass,0.5,45.0)
+		p.linear_velocity=p.linear_velocity.limit_length(7.0);p.angular_velocity=p.angular_velocity.limit_length(6.0)
+		movable.append(p)
+	if movable.is_empty():return
+	var pushes:Dictionary={}
+	for id in agents:
+		if _skate_owns(id) or runtime.is_dead(id):continue
+		var center:Vector3=runtime.center(id);var nearby:Array[RigidBody3D]=[]
+		for p in movable:
+			if center.distance_to(p.global_position)<Vector3(p.get_meta("half",Vector3.ONE)).length()+1.6:nearby.append(p)
+		if nearby.is_empty():continue
+		var frame:PackedFloat32Array=runtime.part_frames(id);var motion:PackedFloat32Array=runtime.part_motion(id)
+		if frame.size()!=147 or motion.size()!=126:continue
+		var body_rig:Array=agents[id].rig
+		for j in range(21):
+			if not runtime.contact(id,j) or runtime.is_severed(id,j):continue
+			var at:=Vector3(frame[j*7],frame[j*7+2],-frame[j*7+1])
+			var vel:=Vector3(motion[j*6],motion[j*6+2],-motion[j*6+1])
+			var radius:float=clampf(float(body_rig[j].get("radius",0.08)),0.035,0.25)
+			for p in nearby:
+				var best:float=INF;var normal:=Vector3.ZERO
+				for section in _prop_collision_parts(p):
+					var t:Transform3D=section[0];var half:Vector3=section[1];var local:Vector3=t.affine_inverse()*at
+					var nearest:Vector3=local.clamp(-half,half);var d:Vector3=nearest-local
+					if d.length_squared()<0.000001:
+						var remaining:Vector3=half-local.abs()
+						var axis:int=remaining.min_axis_index();d=Vector3.ZERO;d[axis]=-signf(local[axis]) if absf(local[axis])>0.001 else 1.0
+						d*=0.01
+					var gap:float=d.length()
+					if gap<best:best=gap;normal=(t.basis*d).normalized()
+				if best>radius+0.035 or normal.length_squared()<0.1:continue
+				var closing:float=(vel-p.linear_velocity).dot(normal)
+				if closing<0.15:continue
+				var effective:float=minf(float(body_rig[j].get("mass",3.0)),p.mass)
+				var impulse:Vector3=normal*minf(closing*effective*0.35, p.mass*0.22)*clampf(dt*60.0,0.0,1.0)
+				var prior:Vector3=pushes.get(p,Vector3.ZERO)
+				if impulse.length_squared()>prior.length_squared():pushes[p]=impulse
+	for p in pushes:
+		if is_instance_valid(p) and not p.freeze:p.apply_central_impulse(Vector3(pushes[p]).limit_length(p.mass*0.22))
+
 func _sync_boxes() -> void:
 	if runtime == null: return
 	for id in taxi_holds.keys():
@@ -1080,6 +1135,8 @@ func _sync_boxes() -> void:
 		var body_transform:Transform3D=p.global_transform
 		var velocity:Vector3=p.get_meta("map_velocity",p.linear_velocity) if p.freeze and int(p.get_meta("map_motion",{}).get("mode",0)) in [1,2] else p.linear_velocity
 		var angular:Vector3=p.get_meta("map_angular",p.angular_velocity) if p.freeze and int(p.get_meta("map_motion",{}).get("mode",0)) in [1,2] else p.angular_velocity
+		if not p.freeze and bool(p.get_meta("bounded_prop",false)):
+			velocity=velocity.limit_length(7.0);angular=angular.limit_length(6.0)
 		var cached:Dictionary=prop_box_packets.get(key,{})
 		# Taxi collision sections can change, so always evaluate them.
 		if cached.is_empty() or p is TaxiVehicle or cached["transform"]!=body_transform or cached["velocity"]!=velocity or cached["angular"]!=angular or cached["half"]!=p.get_meta("half",Vector3.ZERO):
@@ -1110,6 +1167,10 @@ func _prop_collision_parts(p:RigidBody3D)->Array:
 		var sections:Array=[]
 		for spec in p.collision_parts():
 			sections.append([p.global_transform*Transform3D(Basis(Vector3.RIGHT,float(spec[2])),spec[0]),Vector3(spec[1])*0.5])
+		return sections
+	if p.has_meta("construction_parts"):
+		var sections:Array=[]
+		for spec in p.get_meta("construction_parts"):sections.append([p.global_transform*Transform3D(Basis.IDENTITY,spec[1]),Vector3(spec[0])*0.5])
 		return sections
 	if p.has_meta("weapon_shapes"):
 		var sections:Array=[]
@@ -1336,6 +1397,7 @@ func _physics_process(delta:float) -> void:
 			_set_status("Native step failed: " + str(runtime.last_error()))
 			break
 		if session_mode==4 and skate!=null:skate.post_physics(1.0/60.0)
+		_bounded_prop_contacts(1.0/60.0)
 		_sandbox_meat_tick(1.0/60.0)
 		accumulator -= 1.0/60.0
 		steps += 1
@@ -1650,7 +1712,11 @@ func _open_weapon_wheel()->void:
 	var guns:Array=[["Pick up","Pickup"]]
 	for index in sandbox.owned_guns:
 		if index>=0 and index<runtime.weapon_count():guns.append([str(runtime.weapon_name(index)).trim_prefix("WEAPON_").capitalize(),"Gun:"+str(index)])
-	gesture_wheel.open_weapons({"Guns":guns,"Blades":[["Knife","Knife"],["Axe","Axe"],["Katana","Katana"],["Spear","Lancer"],["Sword","Swordsman"],["Daggers","Ninja"]],"Blunt":[["Bat","Bat"]]})
+	var groups:Dictionary={"Guns":guns}
+	if session_mode!=5:
+		groups["Blades"]=[["Knife","Knife"],["Axe","Axe"],["Katana","Katana"],["Spear","Lancer"],["Sword","Swordsman"],["Daggers","Ninja"]]
+		groups["Blunt"]=[["Bat","Bat"]]
+	gesture_wheel.open_weapons(groups)
 func _select_wheel_weapon(key:String)->void:
 	if not player_mode or not sandbox._alive(sandbox.hero):return
 	if offboard_sandbox!=null:
@@ -1671,6 +1737,7 @@ func _select_wheel_weapon(key:String)->void:
 	elif key in ["Physgun","Toolgun"]:
 		sandbox.brain.finish(sandbox.hero);sandbox.holster_player_weapons();sandbox.fighter_loadout="Fighter";_sandbox_tool("Grab" if key=="Physgun" else "Complex Mechanisms")
 	elif sandbox.Fighters.PROFILES.has(key):
+		if session_mode==5 and key not in ["Fighter","Sheriff"]:return
 		if sandbox.fighter_loadout==key and is_instance_valid(agents[sandbox.hero].get("team_weapon")):return
 		sandbox.holster_player_weapons();sandbox.equip_fighter(key)
 func _open_sandbox_touch_editor()->void:
@@ -2039,6 +2106,7 @@ func _pick_pointer(from:Vector3,direction:Vector3) -> void:
 		elif tool == "Look":
 			if selected >= 0: runtime.look_at(selected,prop.global_position)
 		else:
+			if Construction.anchored(prop):_set_status("Map geometry is anchored; edit it in Map Maker");return
 			drag_prop = prop
 			prop.freeze=false
 			prop.sleeping=false
@@ -3285,6 +3353,7 @@ func _reaction_toggle(on:bool,index:int) -> void:
 func _launch_prop() -> void:
 	if props.is_empty() or selected<0:return
 	var p:RigidBody3D=props.back()
+	if Construction.anchored(p):return
 	var direction:Vector3=(runtime.center(selected)-p.global_position).normalized()
 	p.linear_velocity=direction*7.0+Vector3.UP*0.5
 
@@ -4043,13 +4112,7 @@ func _build_sandbox_tab()->void:
 		if sandbox!=null and sandbox.brains.has(selected):_set_status(sandbox.brain.situations.summary(selected)))
 	_heading(tab,"HERO COMBAT")
 	_button(tab,"Equip fists",_select_wheel_weapon.bind("Fists"))
-	_heading(tab,"FIGHTER LOADOUTS • Sandbox / Physical Homer")
-	for role in ["Fighter","Lancer","Swordsman","Sheriff","Berserk","Ninja","Knife","Axe","Katana","Bat"]:
-		_button(tab,"Equip "+role,func():sandbox.equip_fighter(role))
-	_button(tab,"Pick up nearby fighter weapon",func():sandbox.pickup_fighter_weapon())
-	_button(tab,"Drop fighter weapons",func():
-		if sandbox!=null and sandbox._alive(sandbox.hero):sandbox.brain.finish(sandbox.hero);sandbox.drop_held_weapons(sandbox.hero);sandbox.fighter_loadout="Fighter")
-	_info(tab,"Attack uses the equipped fighter weapon. Box guard uses the same physical weapon. Loadouts preserve the current player mode.")
+	_info(tab,"Player Sandbox: fists, guns, physgun and toolgun. Melee weapons remain available to NPC fighters.")
 	_button(tab,"Equip gun",_sandbox_tool.bind("Hero shoot"))
 	sandbox_weapon_picker=OptionButton.new();tab.add_child(sandbox_weapon_picker)
 	sandbox_weapon_picker.item_selected.connect(func(index):
@@ -4753,6 +4816,7 @@ func _gta_stop_task()->void:
 	_set_status("Native GTA task stopped")
 
 func _catalog_prop_size(kind:String)->Vector3:
+	if Construction.DIMS.has(kind) and kind!="Pillar":return Construction.dimensions(kind)
 	return {"Ball":Vector3.ONE*0.5,"Wrecking ball":Vector3.ONE,"Small ball":Vector3.ONE*0.24,"Large ball":Vector3.ONE*1.6,"Barrel":Vector3(0.58,0.88,0.58),"Traffic barrel":Vector3(0.6,0.9,0.6),"Heavy block":Vector3(1,0.8,0.8),"Ramp":Vector3(1.4,0.25,2.4),"Concrete slab":Vector3(1.6,0.22,0.85),"Wood plank":Vector3(0.28,0.13,2.5),"Steel beam":Vector3(0.35,0.35,2.2),"Pillar":Vector3(0.44,1.8,0.44),"Taxi":Vector3(1.8,1.5,4.3),"Police cruiser":Vector3(1.8,1.5,4.3),"Vehicle chassis":Vector3(1.6,0.22,2.6),"Robot chassis":Vector3(0.85,0.42,0.95),"Robot limb":Vector3(0.16,0.65,0.18),"Exoskeleton frame":Vector3(0.68,1.1,0.20),"Seat":Vector3(0.55,0.76,0.55),"Tire":Vector3(0.70,0.25,0.70),"Steering wheel prop":Vector3(0.38,0.10,0.38),"Turbine housing":Vector3(0.55,0.65,0.55),"Jet nozzle":Vector3(0.45,0.80,0.45),"Turret mount":Vector3(0.52,0.42,0.62),"Pressure plate":Vector3(0.75,0.08,0.75),"Servo housing":Vector3(0.22,0.25,0.22),"Battery pack":Vector3(0.42,0.25,0.32),"Solar panel":Vector3(1.2,0.07,0.8)}.get(kind,Vector3.ONE*0.65)
 
 func _spawn_weapon(index:int,at:Vector3)->void:
