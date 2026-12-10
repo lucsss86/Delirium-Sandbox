@@ -67,19 +67,27 @@ func start(node:Node3D,part:Dictionary,world:Vector3,speed:float=0.28)->void:
 		if f.source.get_ref()==node and Vector3(f.origin).distance_to(p)<0.025 and float(f.age)<0.28:return
 	if flows.size()>=MAX_FLOWS:return
 	flows.append({"node":weakref(node),"source":weakref(node),"part":part,"p":p,"normal":n,"origin":p,"age":0.0,"speed":clampf(speed,0.28,0.90),"visited":[node.get_instance_id()],"hops":0})
+# JSON rigs use null for the root parent; get(key, default) does not replace null.
+static func _rig_index(value:Variant)->int:
+	if value is int:return value
+	if value is float and is_finite(value) and value==floor(value):return int(value)
+	return -1
 func _transfer(f:Dictionary,node:Node3D,p:Vector3)->bool:
 	if not node.has_meta("flow_index") or not is_instance_valid(node.get_parent()) or int(f.hops)>=8:return false
-	var idx:int=int(node.get_meta("flow_index"))
-	var parent_idx:int=int(f.part.get("parent",-1))
+	var idx:int=_rig_index(node.get_meta("flow_index"))
+	if idx<0:return false
+	var parent_idx:int=_rig_index(f.part.get("parent"))
 	var origin:Vector3=node.to_global(p)
 	var best:float=INF;var chosen:Node3D=null;var landing:Array=[]
 	for other in node.get_parent().get_children():
 		if not other is MeshInstance3D or other==node or not other.has_meta("flow_index") or f.visited.has(other.get_instance_id()):continue
 		var info:Dictionary=other.get_meta("flow_part",{})
 		if info.is_empty():continue
-		var j:int=int(other.get_meta("flow_index"))
-		if j!=parent_idx and int(info.get("parent",-1))!=idx:continue
-		if (j==parent_idx and bool(node.get_meta("flow_cut",false))) or (int(info.get("parent",-1))==idx and bool(other.get_meta("flow_cut",false))):continue
+		var j:int=_rig_index(other.get_meta("flow_index"))
+		if j<0:continue
+		var other_parent:int=_rig_index(info.get("parent"))
+		if j!=parent_idx and other_parent!=idx:continue
+		if (j==parent_idx and bool(node.get_meta("flow_cut",false))) or (other_parent==idx and bool(other.get_meta("flow_cut",false))):continue
 		for step in [0.012,0.030,0.055,0.085]:
 			var probe:Vector3=origin+Vector3.DOWN*step
 			var projected:Array=_project(info,other.to_local(probe))
