@@ -32,6 +32,12 @@ func _index_pool(d:Dictionary)->void:
 	var key:Vector2i=_pool_cell(d.node.position)
 	if not pool_grid.has(key):pool_grid[key]=[]
 	pool_grid[key].append(d)
+func _unindex_pool(d:Dictionary)->void:
+	if not bool(d.get("landed",false)) or not bool(d.get("poly",false)) or bool(d.get("trail",false)) or Vector3(d.get("normal",Vector3.UP)).y<=0.65:return
+	var key:Vector2i=_pool_cell(d.node.position)
+	if pool_grid.has(key):
+		pool_grid[key].erase(d)
+		if pool_grid[key].is_empty():pool_grid.erase(key)
 func _rebuild_pool_grid()->void:
 	pool_grid.clear()
 	for d in drops:
@@ -48,7 +54,9 @@ func _move_pool(d:Dictionary,at:Vector3)->void:
 	var old:Vector2i=_pool_cell(d.node.position)
 	d.node.position=at
 	if _pool_cell(at)!=old:
-		if pool_grid.has(old):pool_grid[old].erase(d)
+		if pool_grid.has(old):
+			pool_grid[old].erase(d)
+			if pool_grid[old].is_empty():pool_grid.erase(old)
 		_index_pool(d)
 func _evict_oldest()->void:
 	var victim:int=0
@@ -56,7 +64,7 @@ func _evict_oldest()->void:
 		if bool(drops[i].landed) and float(drops[i].age)>1.0:
 			victim=i;break
 	var old:Dictionary=drops[victim];old["retired"]=true
-	_recycle(old.node);drops.remove_at(victim)
+	_unindex_pool(old);_recycle(old.node);drops.remove_at(victim)
 func _acquire()->MeshInstance3D:
 	var node:MeshInstance3D
 	if recycled.is_empty():node=MeshInstance3D.new();owner.add_child(node)
@@ -281,7 +289,7 @@ func tick(dt:float)->void:
 	if drops.is_empty():
 		pool_grid.clear();_tracks(dt);return
 	var space:PhysicsDirectSpaceState3D=owner.get_world_3d().direct_space_state
-	_rebuild_pool_grid()
+	# Grid entries change only when marks land, move, merge or are retired.
 	for i in range(drops.size()-1,-1,-1):
 		var d:Dictionary=drops[i]
 		var node:MeshInstance3D=d["node"]
@@ -289,7 +297,7 @@ func tick(dt:float)->void:
 		var landed:bool=d["landed"]
 		var life:float=(POLY_POOL_LIFE if bool(d.get("poly",false)) else POOL_LIFE) if landed and pools else LIFE
 		if float(d["age"])>life or not enabled or (landed and not pools):
-			d["retired"]=true;_recycle(node);drops.remove_at(i);continue
+			d["retired"]=true;_unindex_pool(d);_recycle(node);drops.remove_at(i);continue
 		if not landed:
 			perf.active_particles=int(perf.active_particles)+1
 			var step:float=dt+float(d.get("pending_dt",0.0))

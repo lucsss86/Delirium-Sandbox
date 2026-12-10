@@ -1,4 +1,4 @@
-name: Export blood performance update
+name: Export persistent pool index performance update
 on:
   push:
     branches: [main]
