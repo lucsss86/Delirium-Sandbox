@@ -415,7 +415,7 @@ func decide(id:int,b:Dictionary,p:Vector3)->bool:
 				_stop(b,"Argument")
 				var roll:float=brain.rng.randf()
 				if roll<0.10 and begin_standoff(id,other):return true
-				if roll<0.22 and r in ["Bandit","Terrorist"] and brain._firearm(id):
+				if roll<0.22 and r in HOSTILES and brain._firearm(id):
 					brain._gun(id,other,true)
 					if brain.actions.has(id):b.state="Fictional standoff"
 				elif roll<0.45:

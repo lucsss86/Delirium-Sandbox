@@ -48,7 +48,53 @@ static func build(state:Dictionary,voxel:float,skin_color:Color)->ArrayMesh:
 						var q0:Vector3=(p[ins[0]]+p[outs[0]])*0.5;var q1:Vector3=(p[ins[0]]+p[outs[1]])*0.5
 						var q2:Vector3=(p[ins[1]]+p[outs[1]])*0.5;var q3:Vector3=(p[ins[1]]+p[outs[0]])*0.5
 						_triangle(surf,q0,q1,q2,outward,color);_triangle(surf,q0,q2,q3,outward,color)
-	return surf.commit()
+	return _finish_cavity(surf.commit(),state,voxel,skin_color)
+
+static func _skin_depth(state:Dictionary,p:Vector3)->float:
+	if state.boxed:
+		var margin:Vector3=Vector3(state.ext)-p.abs()
+		return minf(margin.x,minf(margin.y,margin.z))
+	return float(state.radius)-p.distance_to(Vector3.UP*clampf(p.y,-float(state.half),float(state.half)))
+
+static func _finish_cavity(mesh:ArrayMesh,state:Dictionary,voxel:float,skin_color:Color)->ArrayMesh:
+	if mesh==null or mesh.get_surface_count()==0:return ArrayMesh.new()
+	var data:Array=mesh.surface_get_arrays(0)
+	var vertices:PackedVector3Array=data[Mesh.ARRAY_VERTEX]
+	var normals:PackedVector3Array=data[Mesh.ARRAY_NORMAL]
+	var colors:PackedColorArray=data[Mesh.ARRAY_COLOR]
+	var ids:Dictionary={};var unique:Array[Vector3]=[];var neighbors:Array[Dictionary]=[];var mapping:Array[int]=[]
+	for p in vertices:
+		var key:=Vector3i((p/(voxel*0.25)).round())
+		if not ids.has(key):
+			ids[key]=unique.size();unique.append(p);neighbors.append({})
+		mapping.append(int(ids[key]))
+	for i in range(0,mapping.size()-2,3):
+		for j in range(3):
+			var a:int=mapping[i+j];var b:int=mapping[i+(j+1)%3]
+			if a!=b:neighbors[a][b]=true;neighbors[b][a]=true
+	var smooth:Array[Vector3]=unique.duplicate()
+	for i in range(unique.size()):
+		var p:Vector3=unique[i]
+		var depth:float=_skin_depth(state,p)
+		# Preserve the entrance seam and never modify the authored skin.
+		if depth<voxel*0.75 or neighbors[i].is_empty():continue
+		var average:=Vector3.ZERO
+		for k in neighbors[i]:average+=unique[k]
+		average/=float(neighbors[i].size())
+		smooth[i]=p+(average-p).limit_length(voxel*0.3)*0.7
+	for i in range(vertices.size()):
+		vertices[i]=smooth[mapping[i]]
+		var d:float=maxf(0.0,_skin_depth(state,vertices[i]))
+		var deep:float=smoothstep(0.0,voxel*2.8,d)
+		var rim:Color=skin_color.lerp(Color(0.56,0.085,0.095),0.85)
+		colors[i]=rim.lerp(Color(0.28,0.018,0.025),deep)
+	for i in range(0,vertices.size()-2,3):
+		var normal:Vector3=(vertices[i+2]-vertices[i]).cross(vertices[i+1]-vertices[i]).normalized()
+		if normal.length_squared()>0.01:
+			normals[i]=normal;normals[i+1]=normal;normals[i+2]=normal
+	data[Mesh.ARRAY_VERTEX]=vertices;data[Mesh.ARRAY_NORMAL]=normals;data[Mesh.ARRAY_COLOR]=colors
+	var result:=ArrayMesh.new();result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data)
+	return result
 
 # Reject triangles far from any removed cell before subdividing. This also
 # handles coarse box meshes without replacing the complete box surface.

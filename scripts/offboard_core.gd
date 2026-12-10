@@ -168,7 +168,7 @@ func step(direction:Vector3,grounded:bool,normal:Vector3,sprint:bool,jump:bool,r
 	var n:float=1-absf(a)/PI
 	var steering:float=curve("stick_turn",n)*mag*signf(a)
 	var magnitude:float=curve("stick_move",n)*mag
-	if sandbox_turn or armed or combat_facing:magnitude=mag
+	if armed or combat_facing:magnitude=mag
 	grace=0.3 if sprint else grace-step_dt
 	sprint_time=clampf(sprint_time+(step_dt if grace>0 else -step_dt),0,4)
 	var blend:float=curve("sprint_blend",sprint_time) if grace>0 and not reverse else 0.0
@@ -221,13 +221,13 @@ func step(direction:Vector3,grounded:bool,normal:Vector3,sprint:bool,jump:bool,r
 			air_anim_time=duration(jump_clip)*air_progress
 	if mode!="Air":
 		var target:Vector3=projected*desired*curve("slope_scalar",slope)
-		if sandbox_turn or armed or combat_facing:
+		if armed or combat_facing:
 			var requested:float=atan2(face.x,face.z)
 			var limited:float=view_yaw+clampf(wrapf(requested-view_yaw,-PI,PI),-PI/4,PI/4)
-			if sandbox_turn:
+			if armed and sandbox_turn:
 				var aim_error:float=wrapf(view_yaw-yaw,-PI,PI)
-				if absf(aim_error)>deg_to_rad(48.0):aim_pivot_active=true
-				elif absf(aim_error)<deg_to_rad(18.0):aim_pivot_active=false
+				if absf(aim_error)>deg_to_rad(40.0):aim_pivot_active=true
+				elif absf(aim_error)<deg_to_rad(14.0):aim_pivot_active=false
 				if aim_pivot_active:
 					var body_delta:float=aim_error-signf(aim_error)*deg_to_rad(12.0)
 					yaw=wrapf(yaw+clampf(body_delta,-step_dt*3.5,step_dt*3.5),-PI,PI)

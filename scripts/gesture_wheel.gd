@@ -10,7 +10,8 @@ func open_weapons(groups:Dictionary)->void:
 	open_wheel(false);weapon_mode=true;weapon_pages=groups;weapon_group="";weapon_page=0;queue_redraw()
 func _weapon_items()->Array:
 	if weapon_group.is_empty():
-		var items:Array=[["Punch","Fists"],["Physgun","Physgun"],["Toolgun","Toolgun"],["Owned guns","@Guns"]]
+		var items:Array=[["Punch","Fists"],["Physgun","Physgun"],["Toolgun","Toolgun"]]
+		if weapon_pages.has("Guns"):items.append(["Owned guns","@Guns"])
 		if weapon_pages.has("Blades"):items.append(["Blades","@Blades"])
 		if weapon_pages.has("Blunt"):items.append(["Blunt","@Blunt"])
 		return items

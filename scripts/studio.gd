@@ -886,23 +886,23 @@ func _spawn_prop(kind:String,at:Vector3=Vector3.INF) -> void:
 		_spawn_taxi(at,kind=="Police cruiser")
 		return
 	var size := Vector3(0.65,0.65,0.65)
-	var mass := 8.0
+	var mass := 12.0
 	var color := Color(0.30,0.57,0.78)
 	match kind:
 		"Ball": size = Vector3.ONE*0.5; mass = 2.0; color = Color(0.8,0.2,0.18)
-		"Crate": size = Vector3.ONE*0.65; mass = 12.0; color = Color(0.69,0.46,0.25)
-		"Barrel": size = Vector3(0.58,0.88,0.58); mass = 24.0; color = Color(0.24,0.4,0.65)
-		"Wrecking ball": size = Vector3.ONE; mass = 110.0; color = Color(0.19,0.22,0.26)
-		"Heavy block": size = Vector3(1.0,0.8,0.8); mass = 32.0; color = Color(0.4,0.45,0.49)
+		"Crate": size = Vector3.ONE*0.65; mass = 16.0; color = Color(0.69,0.46,0.25)
+		"Barrel": size = Vector3(0.58,0.88,0.58); mass = 30.0; color = Color(0.24,0.4,0.65)
+		"Wrecking ball": size = Vector3.ONE; mass = 150.0; color = Color(0.19,0.22,0.26)
+		"Heavy block": size = Vector3(1.0,0.8,0.8); mass = 120.0; color = Color(0.4,0.45,0.49)
 		"Ramp": size = Vector3(1.4,0.25,2.4); mass = 35.0; color = Color(0.55,0.57,0.59)
 		"Small ball": size=Vector3.ONE*0.24;mass=0.6;color=Color(0.92,0.74,0.22)
-		"Concrete slab": size=Vector3(1.6,0.22,0.85);mass=95.0;color=Color(0.5,0.51,0.53)
+		"Concrete slab": size=Vector3(1.6,0.22,0.85);mass=120.0;color=Color(0.5,0.51,0.53)
 		"Wood plank": size=Vector3(0.28,0.13,2.5);mass=7.0;color=Color(0.61,0.38,0.19)
-		"Steel beam": size=Vector3(0.35,0.35,2.2);mass=70.0;color=Color(0.27,0.3,0.34)
+		"Steel beam": size=Vector3(0.35,0.35,2.2);mass=90.0;color=Color(0.27,0.3,0.34)
 		"Pillar": size=Vector3(0.44,1.8,0.44);mass=40.0;color=Color(0.57,0.56,0.54)
-		"Large ball": size=Vector3.ONE*1.6;mass=20.0;color=Color(0.27,0.68,0.32)
+		"Large ball": size=Vector3.ONE*1.6;mass=28.0;color=Color(0.27,0.68,0.32)
 		"Traffic barrel": size=Vector3(0.6,0.9,0.6);mass=6.0;color=Color(0.95,0.35,0.06)
-		"Vehicle chassis":size=Vector3(1.6,0.22,2.6);mass=48.0;color=Color(0.23,0.28,0.34)
+		"Vehicle chassis":size=Vector3(1.6,0.22,2.6);mass=60.0;color=Color(0.23,0.28,0.34)
 		"Robot chassis":size=Vector3(0.85,0.42,0.95);mass=18.0;color=Color(0.30,0.42,0.52)
 		"Robot limb":size=Vector3(0.16,0.65,0.18);mass=3.0;color=Color(0.36,0.48,0.57)
 		"Exoskeleton frame":size=Vector3(0.68,1.1,0.20);mass=5.0;color=Color(0.31,0.46,0.55)
@@ -1090,7 +1090,7 @@ func _bounded_prop_contacts(dt:float)->void:
 	var movable:Array[RigidBody3D]=[]
 	for p in props:
 		if not is_instance_valid(p) or p.freeze or not bool(p.get_meta("bounded_prop",false)):continue
-		p.mass=clampf(p.mass,0.5,45.0)
+		p.mass=clampf(p.mass,0.5,240.0)
 		p.linear_velocity=p.linear_velocity.limit_length(7.0);p.angular_velocity=p.angular_velocity.limit_length(6.0)
 		movable.append(p)
 	if movable.is_empty():return
@@ -1774,38 +1774,13 @@ func _open_weapon_wheel()->void:
 	control_touches.clear();view_touches.clear();move_touch=-1;touch_stick=Vector2.ZERO
 	if mobile_hud!=null:mobile_hud.reset_controls()
 	sandbox.player_tools.set_fire(false);sandbox.brain.player_fire_pending=false
-	if sandbox.owned_guns.is_empty():sandbox.firearm_owned(sandbox._find_weapon("pistol"))
-	var guns:Array=[["Pick up","Pickup"]]
-	for index in sandbox.owned_guns:
-		if index>=0 and index<runtime.weapon_count():guns.append([str(runtime.weapon_name(index)).trim_prefix("WEAPON_").capitalize(),"Gun:"+str(index)])
-	var groups:Dictionary={"Guns":guns}
-	groups["Blades"]=[["Knife","Knife"],["Axe","Axe"],["Katana","Katana"],["Spear","Lancer"],["Sword","Swordsman"],["Daggers","Ninja"],["Pick up melee","PickupMelee"]]
-	groups["Blunt"]=[["Bat","Bat"]]
-	gesture_wheel.open_weapons(groups)
+	gesture_wheel.open_weapons({})
 func _select_wheel_weapon(key:String)->void:
-	if not player_mode or not sandbox._alive(sandbox.hero):return
+	if not player_mode or not sandbox._alive(sandbox.hero) or key not in ["Fists","Physgun","Toolgun"]:return
 	if offboard_sandbox!=null:
 		offboard_sandbox.melee_action.clear();offboard_sandbox.melee_queued=false;offboard_sandbox.gta_strike.clear();offboard_sandbox.gta_queued=false
-	if key=="PickupMelee":
-		sandbox.pickup_fighter_weapon();return
-	if key=="Pickup":
-		var picked:int=sandbox.pickup_player_gun()
-		if picked>=0:_select_wheel_weapon("Gun:"+str(picked))
-		return
-	if key.begins_with("Gun:"):
-		var index:int=int(key.trim_prefix("Gun:"))
-		if not sandbox.owned_guns.has(index):return
-		sandbox.holster_player_weapons();sandbox.fighter_loadout="Fighter";weapon_idx=index;_sandbox_tool("Hero shoot")
-		if is_instance_valid(sandbox_weapon_picker):
-			for j in range(sandbox_weapon_picker.item_count):
-				if sandbox_weapon_picker.get_item_id(j)==index:sandbox_weapon_picker.select(j);break
-	elif key=="Fists":
-		sandbox.brain.finish(sandbox.hero);sandbox.holster_player_weapons();sandbox.fighter_loadout="Fighter";_sandbox_tool("Hero melee")
-	elif key in ["Physgun","Toolgun"]:
-		sandbox.brain.finish(sandbox.hero);sandbox.holster_player_weapons();sandbox.fighter_loadout="Fighter";_sandbox_tool("Grab" if key=="Physgun" else "Complex Mechanisms")
-	elif sandbox.Fighters.PROFILES.has(key):
-		if sandbox.fighter_loadout==key and is_instance_valid(agents[sandbox.hero].get("team_weapon")):return
-		sandbox.holster_player_weapons();sandbox.equip_fighter(key)
+	sandbox.brain.finish(sandbox.hero);sandbox.holster_player_weapons();sandbox.fighter_loadout="Fighter"
+	_sandbox_tool("Hero melee" if key=="Fists" else "Grab" if key=="Physgun" else "Complex Mechanisms")
 func _open_sandbox_touch_editor()->void:
 	if not player_mode or not is_instance_valid(mobile_hud):return
 	_cancel_physical_controls();_end_pointer();mouse_down=false;orbit_mouse=false
@@ -2308,8 +2283,7 @@ func _set_tool(which:String) -> void:
 	_end_pointer()
 	if which!="Walk":_cancel_click_walk()
 	if player_mode and sandbox!=null:
-		if which=="Shoot":which="Hero shoot"
-		elif which=="Melee":which="Hero melee"
+		if which in ["Shoot","Hero shoot","Melee"]:which="Hero melee"
 		sandbox.equipped={"Hero shoot":"Gun","Hero melee":"Fists","Complex Mechanisms":"Toolgun","Attach Body Part":"Toolgun","Spawn Body Part":"Toolgun"}.get(which,"Physgun")
 	tool = which
 	if which=="Shoot":floating_aim=true
@@ -4040,6 +4014,7 @@ func _sandbox_spawn(role:String)->void:
 	if not player_mode:_set_session(5)
 	if player_mode and sandbox!=null:sandbox.spawn(role,picked_floor if has_floor_point else Vector3.INF)
 func _sandbox_tool(which:String)->void:
+	if which in ["Hero shoot","Shoot"]:which="Hero melee"
 	if not player_mode:_set_session(5)
 	if sandbox!=null:
 		if which!="Hero melee" and sandbox.fighter_loadout not in ["Fighter","Sheriff"] and sandbox._alive(sandbox.hero):
@@ -4187,24 +4162,9 @@ func _build_sandbox_tab()->void:
 		if sandbox!=null and sandbox.brains.has(selected):_set_status(sandbox.brain.situations.summary(selected)))
 	_heading(tab,"HERO COMBAT")
 	_button(tab,"Equip fists",_select_wheel_weapon.bind("Fists"))
-	_heading(tab,"MELEE LOADOUTS")
-	for role in ["Fighter","Lancer","Swordsman","Berserk","Ninja","Knife","Axe","Katana","Bat"]:
-		_button(tab,"Equip "+role,func():sandbox.equip_fighter(role))
-	_button(tab,"Pick up nearby melee weapon",func():sandbox.pickup_fighter_weapon())
-	_button(tab,"Equip gun",_sandbox_tool.bind("Hero shoot"))
-	sandbox_weapon_picker=OptionButton.new();tab.add_child(sandbox_weapon_picker)
-	sandbox_weapon_picker.item_selected.connect(func(index):
-		weapon_idx=sandbox_weapon_picker.get_item_id(index)
-		if sandbox!=null:sandbox.firearm_owned(weapon_idx)
-		if is_instance_valid(weapon_picker):
-			for j in range(weapon_picker.item_count):
-				if weapon_picker.get_item_id(j)==weapon_idx:weapon_picker.select(j);break
-		if sandbox!=null:sandbox.brain.player_fire_pending=false;_sandbox_tool("Hero shoot"))
-	_button(tab,"Next firearm",_cycle_sandbox_weapon)
 	_button(tab,"Attack",_player_attack)
 	for action in ["Box guard","Suplex","Grapple hold","Arrest"]:_button(tab,action,_player_special.bind(action))
-	_button(tab,"Reload animation",func():
-		if sandbox!=null:sandbox.reload_weapon())
+
 	_button(tab,"Jump",_hero_jump)
 	_button(tab,"Ride / exit seat",func():mechanisms.advanced.ride())
 	_button(tab,"Native ragdoll (N)",func():

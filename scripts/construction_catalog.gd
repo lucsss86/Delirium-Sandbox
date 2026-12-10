@@ -6,14 +6,14 @@ const DIMS={
 	"Block":Vector3(0.65,0.65,0.65),"Heavy block":Vector3(1.0,0.8,0.8),
 	"Map block":Vector3.ONE,"Wall":Vector3(4,2.8,0.20),"Floor":Vector3(4,0.20,4),"Ceiling":Vector3(4,0.20,4),"Pillar":Vector3(0.45,2.8,0.45),"Stairs":Vector3(1.2,1.2,2.4),"Doorway":Vector3(2.4,2.8,0.20),"Window wall":Vector3(3,2.8,0.20),
 	"Chair":Vector3(0.55,0.95,0.55),"Table":Vector3(1.4,0.78,0.85),"Desk":Vector3(1.35,0.8,0.65),"Bench":Vector3(1.5,0.48,0.48),"Sofa":Vector3(1.8,0.85,0.82),"Bed":Vector3(1.5,0.65,2.05),"Cabinet":Vector3(0.9,1.5,0.48),"Bookshelf":Vector3(0.9,1.65,0.34)}
-const MASSES={"Block":8.0,"Heavy block":32.0,"Chair":6.0,"Table":18.0,"Desk":22.0,"Bench":12.0,"Sofa":30.0,"Bed":28.0,"Cabinet":25.0,"Bookshelf":20.0}
+const MASSES={"Block":12.0,"Heavy block":120.0,"Chair":8.0,"Table":24.0,"Desk":30.0,"Bench":16.0,"Sofa":38.0,"Bed":36.0,"Cabinet":34.0,"Bookshelf":27.0}
 static func is_dynamic(kind:String)->bool:return MASSES.has(kind)
 static func is_structure(kind:String)->bool:return kind in STRUCTURE
 static func dimensions(kind:String)->Vector3:return DIMS.get(kind,Vector3.ONE)
 static func mass_for(kind:String,dims:Vector3)->float:
 	var base:Vector3=dimensions(kind)
 	var scale_value:float=(dims.x*dims.y*dims.z)/maxf(0.001,base.x*base.y*base.z)
-	return clampf(float(MASSES.get(kind,12.0))*scale_value,0.5,45.0)
+	return clampf(float(MASSES.get(kind,12.0))*scale_value,0.5,240.0)
 static func sections(kind:String,dims:Vector3)->Array:
 	# Unit-box fractions and offsets, scaled once for visuals and both collision engines.
 	var specs:Array=[]

@@ -1027,6 +1027,7 @@ func _reaction_fire_tick(id:int,dt:float)->void:
 		intent["next_fire"]=time+sandbox.weapon_interval(weapon)*1.4
 		reaction_gun_intent[id]=intent
 func _firearm(id:int)->bool:
+	if id==sandbox.hero:return false
 	var weapon:int=int(sandbox.role_weapon.get(id,-1))
 	if weapon<0:return false
 	var name:String=str(host.runtime.weapon_name(weapon)).to_lower().trim_prefix("weapon_")
@@ -1202,10 +1203,8 @@ func _apply_gun_pose(id:int,f:PackedFloat32Array,at:Vector3,weapon:int,elapsed:f
 			var j:Vector3=((goal-hand)*18.0-v*1.8).limit_length(2.3)*smoothstep(0.0,.20,elapsed)
 			host.runtime.impulse(id,20,hand,j);host.runtime.impulse(id,10,_p(f,10),-j)
 	if id!=sandbox.hero or not sandbox.player_tools.active():_look(id,at)
-func request_player_fire(screen:Vector2)->void:
-	if not sandbox._alive(sandbox.hero):return
-	player_fire_pending=true;player_fire_deadline=time+0.65
-	player_fire_at=_camera_target(Vector2.INF if sandbox.player_tools.first_person else screen)
+func request_player_fire(_screen:Vector2)->void:
+	player_fire_pending=false;player_fire_at=Vector3.INF
 func _camera_target(screen:Vector2=Vector2.INF)->Vector3:
 	if host.cam==null:return Vector3.ZERO
 	var vp:Vector2=host._view_point(screen) if screen.is_finite() and host._inside_view(screen) else Vector2(host.render_view.size)*0.5
@@ -1255,12 +1254,14 @@ func player_aim_tick(dt:float,move_input:Vector2)->void:
 		if (float(player_aiming[id])>0.12 and actual.dot(want)>0.80) or time>=player_fire_deadline:
 			_shoot_ray(id,host.weapon_idx,f,want);player_fire_pending=false;player_fire_at=Vector3.INF;player_next_fire=time+sandbox.weapon_interval(host.weapon_idx)
 func _pickup(id:int)->bool:
+	if id==sandbox.hero:return false
 	if not gun_pickup or int(sandbox.role_weapon.get(id,-1))>=0:return false
 	for prop in host.props.duplicate():
 		if is_instance_valid(prop) and prop.has_meta("weapon_index") and host.runtime.center(id).distance_to(prop.global_position)<1.1:
 			sandbox.role_weapon[id]=int(prop.get_meta("weapon_index"));remember(id,"Found weapon",-1,"happy",0.35,prop.global_position);sandbox.equip_pickup(id,prop);return true
 	return false
 func _near_gun(id:int)->Vector3:
+	if id==sandbox.hero:return Vector3.INF
 	if not gun_pickup or int(sandbox.role_weapon.get(id,-1))>=0:return Vector3.INF
 	var p:Vector3=host.runtime.center(id);var best:float=5.5;var goal:=Vector3.INF
 	for prop in host.props:

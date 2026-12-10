@@ -93,7 +93,7 @@ func spawn(role:String,at:Vector3=Vector3.INF,body:String="Average",team:int=0,c
 		brain.living.profiles[id]["quiet_variant"]=true
 		brain.living.profiles[id].aggression=maxf(.72,float(brain.living.profiles[id].aggression))
 		studio.agents[id]["smart_role"]="Stealth Criminal"
-	role_weapon[id]=_find_weapon("pistol") if role=="Sheriff" else _npc_weapon(role) if role in ["Cop","Bandit","SWAT","Terrorist"] else -1
+	role_weapon[id]=_find_weapon("pistol") if role in ["Sheriff","Criminal","Bomber"] else _npc_weapon(role) if role in ["Cop","Bandit","SWAT","Terrorist"] else -1
 	if role in ["Cop","Bandit","Sheriff","SWAT","Criminal","Terrorist","Bomber"]:_role_hat(id,"Cop" if role in ["Sheriff","SWAT"] else role)
 	if Fighters.PROFILES.has(role):Fighters.decorate(studio,id,role)
 	if role in ["Hero","Controlled Homer"]:hero=id
@@ -272,7 +272,7 @@ func _brain(id:int)->void:
 		goal=studio.runtime.center(enemy) if target_id>=0 else b["last_seen"]
 		var d:float=p.distance_to(goal)
 		var personality:Array=combat_data.get(role,[])
-		var armed:bool=int(role_weapon.get(id,-1))>=0 and role=="Cop" and (personality.is_empty() or str(personality.back()).contains("cancarryweapons"))
+		var armed:bool=id!=hero and int(role_weapon.get(id,-1))>=0 and role in ["Cop","Bandit","Sheriff","SWAT","Criminal","Terrorist","Bomber"]
 		if target_id>=0 and d<(8.0 if armed else 1.45):
 			b["state"]="Attack";b["move"]=Vector2.ZERO
 			var aim:=goal-p;b["heading"]=atan2(-aim.x,-aim.z)
@@ -423,39 +423,11 @@ func _hero_strike_contact(dt:float)->void:
 	var impulse:Vector3=v.normalized()*clampf(v.length()*6.5,5.0,62.0)
 	brain._melee_contact(victim,hit_part,hit,impulse,v.length(),float(combat_data.get("melee",{}).get("damage",6.0)),hero,0.65)
 
-func equip_fighter(role:String)->void:
-	if not Fighters.PROFILES.has(role):return
-	if studio.session_mode not in [2,5]:studio._set_session(5)
-	if studio.session_mode not in [2,5] or not _alive(hero):return
-	brain.finish(hero);drop_held_weapons(hero)
-	fighter_loadout=role;fighter_attack_count=0
-	if role=="Sheriff":
-		studio.weapon_idx=_find_weapon("pistol");studio._sandbox_tool("Hero shoot")
-	else:
-		studio._sandbox_tool("Hero melee")
-		if role!="Fighter":Fighters.decorate(studio,hero,role)
-	studio._set_status("Fighter loadout: "+role)
-
+func equip_fighter(_role:String)->void:
+	if not _alive(hero):return
+	holster_player_weapons();fighter_loadout="Fighter";studio._sandbox_tool("Hero melee")
 func pickup_fighter_weapon()->void:
-	if studio.session_mode not in [2,5] or not _alive(hero):return
-	var body:RigidBody3D=null;var best:float=1.6
-	var center:Vector3=studio.runtime.center(hero)
-	for prop in studio.props:
-		if not is_instance_valid(prop) or not prop.has_meta("fighter_role"):continue
-		var gap:float=center.distance_to(prop.global_position)
-		if gap<best:best=gap;body=prop
-	if not is_instance_valid(body):studio._set_status("No fighter weapon nearby");return
-	var role:String=body.get_meta("fighter_role")
-	var a:Dictionary=studio.agents[hero]
-	if role!="Ninja" or fighter_loadout!="Ninja" or (is_instance_valid(a.get("team_weapon")) and is_instance_valid(a.get("team_weapon_left"))):
-		brain.finish(hero);drop_held_weapons(hero)
-	var key:String="team_weapon_left" if role=="Ninja" and is_instance_valid(a.get("team_weapon")) else "team_weapon"
-	studio.props.erase(body);body.reparent(a["root"],true);body.remove_meta("native_drop_grace");body.remove_meta("native_drop_owner")
-	a[key]=body;fighter_loadout=role;studio._sandbox_tool("Hero melee")
-	var f:PackedFloat32Array=studio.runtime.part_frames(hero)
-	if f.size()==147:Fighters.activate_grip(studio,hero,body,16 if key=="team_weapon_left" else 20,f)
-	studio._set_status("Picked up "+role+" weapon")
-
+	studio._set_status("Player weapons are disabled")
 func fighter_attack(guard:bool=false)->bool:
 	if not _alive(hero) or studio.session_mode!=2 or equipped!="Fists" or fighter_loadout in ["Fighter","Sheriff"]:return false
 	var role:String=fighter_loadout
@@ -473,6 +445,7 @@ func fighter_attack(guard:bool=false)->bool:
 	return true
 
 func player_attack(armed:bool,screen:Vector2=Vector2.INF)->void:
+	if armed:return
 	if studio.taxi_drive or studio.taxi_holds.has(hero):return
 	if not armed and studio.session_mode==2:
 		if fighter_attack():return
@@ -737,6 +710,7 @@ func release_weapon(id:int,body:RigidBody3D,hand:int)->void:
 	body.linear_velocity=velocity;body.angular_velocity=spin
 	if not studio.props.has(body):studio.props.append(body)
 func equip_pickup(id:int,body:RigidBody3D)->void:
+	if id==hero:return
 	if not studio.agents.has(id) or not is_instance_valid(body):return
 	var a:Dictionary=studio.agents[id]
 	if is_instance_valid(a.get("held_weapon_visual")):a["held_weapon_visual"].queue_free()
@@ -755,17 +729,7 @@ func holster_player_weapons()->void:
 		a.erase(key)
 	a["held_weapon_index"]=-1;role_weapon.erase(hero)
 func pickup_player_gun()->int:
-	if not _alive(hero):return -1
-	var center:Vector3=studio.runtime.center(hero);var nearest:RigidBody3D=null;var best:float=1.7
-	for prop in studio.props:
-		if not is_instance_valid(prop) or not prop.has_meta("weapon_index"):continue
-		var d:float=center.distance_to(prop.global_position)
-		if d<best:best=d;nearest=prop
-	if not is_instance_valid(nearest):studio._set_status("No gun nearby");return -1
-	var index:int=int(nearest.get_meta("weapon_index"))
-	if index<0 or index>=studio.runtime.weapon_count():return -1
-	studio.props.erase(nearest);nearest.queue_free();firearm_owned(index)
-	return index
+	return -1
 func drop_held_weapons(id:int)->void:
 	if not studio.agents.has(id):return
 	var a:Dictionary=studio.agents[id]
@@ -778,7 +742,7 @@ func update_held_weapon(id:int)->void:
 	if not studio.agents.has(id) or not roles.has(id):return
 	if not _alive(id):drop_held_weapons(id);return
 	var weapon:int=role_weapon.get(id,-1)
-	if id==hero:weapon=studio.weapon_idx if equipped=="Gun" else -1
+	if id==hero:weapon=-1
 	var a:Dictionary=studio.agents[id]
 	if studio.runtime.is_severed(id,20):
 		var dropped:Variant=a.get("held_weapon_visual")
