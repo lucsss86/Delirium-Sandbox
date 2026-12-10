@@ -156,6 +156,9 @@ var prop_box_packets:Dictionary={}
 var box_cache:PackedFloat32Array=PackedFloat32Array()
 var box_cache_spins:PackedFloat32Array=PackedFloat32Array()
 var box_cache_kinds:PackedFloat32Array=PackedFloat32Array()
+var box_cache_mass:PackedFloat32Array=PackedFloat32Array()
+var dynamic_box_ready:bool=false
+var box_owners:Array=[]
 var environment: Environment
 var key_light: DirectionalLight3D
 var fill_light: DirectionalLight3D
@@ -1066,7 +1069,24 @@ func _sync_static_mesh()->void:
 
 # The native box ABI has no per-prop mass. Give movable props bounded
 # reciprocal impulses from native contacting parts; retain the actual native solver.
+func _native_mass_supported()->bool:
+	return runtime!=null and runtime.has_method("dynamic_box_support") and runtime.dynamic_box_support()
+func _apply_native_box_impulses()->void:
+	if not dynamic_box_ready:return
+	var f:PackedFloat32Array=runtime.box_impulses(box_owners.size())
+	if f.size()!=box_owners.size()*6:return
+	var totals:Dictionary={}
+	for i in range(box_owners.size()):
+		var p:Variant=box_owners[i]
+		if not is_instance_valid(p) or p.freeze:continue
+		var j:int=i*6;var impulse:=Vector3(f[j],f[j+2],-f[j+1]);var torque:=Vector3(f[j+3],f[j+5],-f[j+4])
+		if not impulse.is_finite() or not torque.is_finite():continue
+		var row:Array=totals.get(p,[Vector3.ZERO,Vector3.ZERO]);row[0]+=impulse;row[1]+=torque;totals[p]=row
+	for p in totals:
+		if not is_instance_valid(p) or p.freeze:continue
+		p.apply_central_impulse(totals[p][0]);p.apply_torque_impulse(totals[p][1])
 func _bounded_prop_contacts(dt:float)->void:
+	if dynamic_box_ready:_apply_native_box_impulses();return
 	var movable:Array[RigidBody3D]=[]
 	for p in props:
 		if not is_instance_valid(p) or p.freeze or not bool(p.get_meta("bounded_prop",false)):continue
@@ -1118,10 +1138,13 @@ func _sync_boxes() -> void:
 	var data := PackedFloat32Array()
 	var spins := PackedFloat32Array()
 	var kinds := PackedFloat32Array()
+	var masses:=PackedFloat32Array();var owners:Array=[]
+	var supported:bool=_native_mass_supported()
 	for entry in ([] if native_static_mesh else static_boxes):
 		_append_box(data,entry["node"].global_transform,entry["half"],Vector3.ZERO)
 		spins.append_array(PackedFloat32Array([0,0,0]))
 		kinds.append(1.0)
+		masses.append_array(PackedFloat32Array([0,0,0,0,0,0,0]));owners.append(null)
 	var live_packets:Dictionary={}
 	for p in props:
 		if not is_instance_valid(p):continue
@@ -1151,16 +1174,25 @@ func _sync_boxes() -> void:
 		if data.size()+cached["data"].size()>64*13:continue
 		live_packets[key]=cached
 		data.append_array(cached["data"]);spins.append_array(cached["spins"]);kinds.append_array(cached["kinds"])
+		var half:Vector3=p.get_meta("half",Vector3.ONE*0.5);var mass:float=0.0 if p.freeze or p is TaxiVehicle else maxf(0.1,p.mass)
+		var inertia:=Vector3(half.y*half.y+half.z*half.z,half.x*half.x+half.z*half.z,half.x*half.x+half.y*half.y)*mass/3.0
+		var com:Vector3=p.global_transform*p.center_of_mass
+		for section in range(cached["data"].size()/13):
+			masses.append_array(PackedFloat32Array([mass,com.x,-com.z,com.y,maxf(0.001,inertia.x),maxf(0.001,inertia.y),maxf(0.001,inertia.z)]));owners.append(p if mass>0.0 else null)
 	prop_box_packets=live_packets
-	if data==box_cache and spins==box_cache_spins and kinds==box_cache_kinds and box_cache_count==data.size():return
+	if data==box_cache and spins==box_cache_spins and kinds==box_cache_kinds and masses==box_cache_mass and box_cache_count==data.size():return
 	var r: int = runtime.set_boxes(data)
 	if r >= 0: r = runtime.box_spins(spins)
 	if r >= 0: r = runtime.box_kinds(kinds)
+	dynamic_box_ready=false
+	if r>=0 and supported:
+		dynamic_box_ready=runtime.box_mass_props(masses)>=0
+		if dynamic_box_ready:box_owners=owners
 	if r < 0:
 		running = false
 		_set_status("Native obstacle update failed: " + str(runtime.last_error()))
 	else:
-		box_cache=data;box_cache_spins=spins;box_cache_kinds=kinds;box_cache_count=data.size()
+		box_cache=data;box_cache_spins=spins;box_cache_kinds=kinds;box_cache_mass=masses;box_cache_count=data.size()
 
 func _prop_collision_parts(p:RigidBody3D)->Array:
 	if p is TaxiVehicle:
@@ -1329,7 +1361,7 @@ func _physics_process(delta:float) -> void:
 		var force: Vector3 = ((drag_goal-drag_prop.global_position)*grab_spring-drag_prop.linear_velocity*grab_damping)*drag_prop.mass
 		drag_prop.apply_central_force(force.limit_length(drag_prop.mass*grab_max))
 	if not running and not single_step: return
-	if not sdk_animals.is_empty():_sdk_prop_feedback()
+	if not sdk_animals.is_empty() and not _native_mass_supported():_sdk_prop_feedback()
 	accumulator = minf(accumulator+delta*speed,3.0/60.0) if running else 1.0/60.0
 	if sandbox!=null:PlayerSandbox.Fighters.tick_grips(self,delta)
 	var start := Time.get_ticks_usec()
@@ -4919,7 +4951,7 @@ func _sdk_spawn_animal(species:int,mode:int,at:Vector3)->void:
 		var c:=CapsuleMesh.new();c.radius=float(d[1]);c.height=maxf(c.radius*2.0,(float(d[2])+c.radius)*2.0);c.radial_segments=10;c.rings=5
 		var node:=MeshInstance3D.new();node.mesh=c;node.material_override=mat;root.add_child(node);nodes.append(node)
 		# Collision mirrors follow the SDK pose. Only native impulses move the animal.
-		var body:=AnimatableBody3D.new();body.sync_to_physics=false;body.collision_layer=1;body.collision_mask=0
+		var body:=AnimatableBody3D.new();body.sync_to_physics=false;body.collision_layer=2 if _native_mass_supported() else 1;body.collision_mask=0
 		body.set_meta("sdk_animal",id);body.set_meta("sdk_part",nodes.size()-1)
 		var shape:=CapsuleShape3D.new();shape.radius=c.radius;shape.height=c.height
 		var col:=CollisionShape3D.new();col.shape=shape;body.add_child(col);root.add_child(body);colliders.append(body)
