@@ -6,6 +6,9 @@ const LIFE := 6.0
 const POOL_LIFE := 40.0
 const SIZE := 0.035
 const SPLAT := 0.3
+# Experimental: nominal 35 mm droplet produces a ~55 mm mark at normal incidence.
+const POLY_SPREAD := 0.055
+const POLY_MAX_VOLUME := 18.0
 var owner:Node3D
 var enabled:=true
 var pools:=true
@@ -34,10 +37,13 @@ func emit(at:Vector3,dir:Vector3,count:int)->void:
 			var oldest:Dictionary=drops.pop_front();oldest["node"].queue_free()
 		var node:=MeshInstance3D.new();node.mesh=poly_mesh if poly else mesh;node.material_override=shades[i%3];node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;owner.add_child(node);node.position=at
 		var v:=dir.normalized()*randf_range(0.4,2.4)+Vector3(randf_range(-1,1),randf_range(0.3,1.5),randf_range(-1,1))
+		var volume:float=1.0
 		if poly:
 			v=dir.normalized()*randf_range(0.8,3.2)+Vector3(randf_range(-0.5,0.5),randf_range(0.2,1.2),randf_range(-0.5,0.5))
-			node.scale=Vector3.ONE*randf_range(0.45,1.0)
-		drops.append({"node":node,"v":v,"age":0.0,"landed":false,"poly":poly,"volume":1.0})
+			var diameter:float=randf_range(0.24,0.80)
+			node.scale=Vector3.ONE*diameter
+			volume=diameter*diameter*diameter
+		drops.append({"node":node,"v":v,"age":0.0,"landed":false,"poly":poly,"volume":volume})
 var blunt_nodes:Array[Node3D]=[]
 func emit_blunt(at:Vector3,normal:Vector3,speed:float)->void:
 	if not is_instance_valid(owner):return
@@ -82,10 +88,14 @@ func _drips(dt:float)->void:
 				emit(at+direction*0.012,direction,2)
 				for k in range(maxi(0,drops.size()-2),drops.size()):
 					var jet:Dictionary=drops[k];jet.v=direction*(1.2+3.0*float(w.jet))+Vector3.UP*0.12+Vector3(randf_range(-0.15,0.15),randf_range(-0.15,0.15),randf_range(-0.15,0.15))
+					jet["jet"]=true
 			else:
 				w.next=0.26+randf()*0.18
 				emit(at+Vector3.DOWN*0.018,Vector3.DOWN,1)
-				if not drops.is_empty():drops.back().v=Vector3.DOWN*0.20
+				if not drops.is_empty():
+					var drip:Dictionary=drops.back();drip.v=Vector3.DOWN*0.20
+					drip.volume=minf(float(drip.volume),0.08)
+					drip.node.scale=Vector3.ONE*pow(float(drip.volume),1.0/3.0)
 func _ensure_poly_splats()->void:
 	if not poly_splats.is_empty():return
 	for i in range(8):poly_splats.append(_poly_splat(i))
@@ -101,16 +111,34 @@ func _poly_splat(seed:int)->ArrayMesh:
 		for p in [rim[i],rim[(i+1)%rim.size()]]:
 			surf.set_normal(Vector3.UP);surf.set_color(Color(0.53,0.025,0.035));surf.add_vertex(p)
 	return surf.commit()
+# Volume-conserving area scaling with impact-aligned elongation. The mark's
+# local -Z is the downstream axis, local +Y the contacted surface normal.
+static func _impact_shape(velocity:Vector3,normal:Vector3,volume:float,jet:bool=false)->Vector3:
+	var tangent:Vector3=velocity.slide(normal)
+	var normal_speed:float=absf(velocity.dot(normal))
+	var spread:float=clampf(0.85+0.11*normal_speed,0.85,1.5)
+	var stretch:float=clampf(1.0+tangent.length()*(0.55 if jet else 0.32),1.0,4.0 if jet else 2.8)
+	var diameter:float=POLY_SPREAD*sqrt(maxf(0.001,volume))*spread
+	return Vector3(diameter/sqrt(stretch),1.0,diameter*sqrt(stretch))
+static func _impact_basis(velocity:Vector3,normal:Vector3)->Basis:
+	var forward:Vector3=velocity.slide(normal).normalized()
+	if forward.length_squared()<0.001:
+		forward=Vector3.FORWARD.slide(normal).normalized()
+		if forward.length_squared()<0.001:forward=Vector3.RIGHT.slide(normal).normalized()
+	return Basis(forward.cross(normal).normalized(),normal,-forward).orthonormalized()
+func _pool_extent(d:Dictionary)->float:
+	var shape:Vector3=d.get("shape",Vector3(POLY_SPREAD,1,POLY_SPREAD))
+	return maxf(shape.x,shape.z)*0.49
 func _stamp(at:Vector3,normal:Vector3,heading:Vector3,dragging:bool)->void:
 	if drops.size()>=MAX:
 		var oldest:Dictionary=drops.pop_front();oldest.node.queue_free()
 	_ensure_poly_splats()
 	var node:=MeshInstance3D.new();node.mesh=poly_splats[randi()%8];node.material_override=pool_material;node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	owner.add_child(node);node.global_position=at+normal*0.004
-	var forward:Vector3=(heading-normal*heading.dot(normal)).normalized()
-	if forward.length_squared()<0.01:forward=Vector3.FORWARD
-	node.global_basis=Basis(forward.cross(normal).normalized(),normal,-forward).orthonormalized()
-	drops.append({"node":node,"v":Vector3.ZERO,"age":0.0,"landed":true,"poly":true,"volume":0.30 if dragging else 0.18,"normal":normal,"trail":true,"drag":dragging})
+	node.global_basis=_impact_basis(heading,normal)
+	var shape:=Vector3(0.035,1.0,0.11) if dragging else Vector3(0.035,1.0,0.065)
+	node.scale=shape
+	drops.append({"node":node,"v":Vector3.ZERO,"age":0.0,"landed":true,"poly":true,"volume":0.30 if dragging else 0.18,"normal":normal,"trail":true,"drag":dragging,"shape":shape})
 func _tracks(dt:float)->void:
 	if not poly or not enabled or not pools:tracks.clear();return
 	track_clock+=dt
@@ -135,7 +163,7 @@ func _tracks(dt:float)->void:
 			for d in floor_pools:
 				if not is_instance_valid(d.node):continue
 				var gap:Vector3=d.node.global_position-p;gap.y=0
-				if gap.length()<0.18*sqrt(float(d.get("volume",1.0))) and absf(d.node.global_position.y-p.y)<0.35:
+				if gap.length()<_pool_extent(d)+0.025 and absf(d.node.global_position.y-p.y)<0.35:
 					tr.charge=1.0;break
 			var move:Vector3=p-Vector3(tr.last);move.y=0
 			if float(tr.charge)>0.05 and move.length()>(0.15 if part==0 else 0.24) and stamps<8:
@@ -170,14 +198,35 @@ func tick(dt:float)->void:
 				node.quaternion=Quaternion(Vector3.UP,normal)
 				if bool(d.get("poly",false)):
 					_ensure_poly_splats();node.mesh=poly_splats[i%8]
-					d["normal"]=normal;d["volume"]=1.0
+					d["normal"]=normal
+					var shape:Vector3=_impact_shape(v,normal,float(d.volume),bool(d.get("jet",false)))
+					d["shape"]=shape
+					node.global_basis=_impact_basis(v,normal)
+					node.scale=Vector3(shape.x*0.75,0.15,shape.z*0.75)
+					# A directional impact deposits liquid slightly downstream.
+					var downstream:Vector3=v.slide(normal).normalized()
+					var shift:Vector3=downstream*shape.z*0.16
+					if shift.length_squared()>0.0000001:
+						var probe:=owner.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(at+shift+normal*0.02,at+shift-normal*0.025))
+						if not probe.is_empty() and Vector3(probe.normal).dot(normal)>0.95:node.position=probe.position+normal*0.003
 					if normal.y>0.65:
 						for other in drops:
 							if other==d or not bool(other.get("poly",false)) or not bool(other.get("landed",false)) or bool(other.get("trail",false)):continue
 							var target:MeshInstance3D=other.node
-							if is_instance_valid(target) and target.position.distance_to(node.position)<0.10 and Vector3(other.get("normal",Vector3.UP)).dot(normal)>0.85:
-								other.volume=minf(5.0,float(other.get("volume",1.0))+0.35)
-								node.queue_free();drops.remove_at(i);break
+							if not is_instance_valid(target) or Vector3(other.get("normal",Vector3.UP)).dot(normal)<0.95:continue
+							var gap:Vector3=node.position-target.position
+							if absf(gap.dot(normal))>0.008:continue
+							var limit:float=(_pool_extent(other)+_pool_extent(d))*0.68
+							if gap.length()>limit:continue
+							var previous:float=float(other.volume);var incoming:float=float(d.volume)
+							if previous+incoming>POLY_MAX_VOLUME:continue
+							other.volume=previous+incoming
+							var old_shape:Vector3=other.shape
+							var growth:float=sqrt((previous+incoming)/maxf(previous,0.001))
+							other.shape=Vector3(old_shape.x*growth,1.0,old_shape.z*growth)
+							target.position=target.position.lerp(node.position,incoming/(previous+incoming))
+							other.age=minf(float(other.age),2.0)
+							node.queue_free();drops.remove_at(i);break
 						if node.is_queued_for_deletion():continue
 				else:
 					if splats.is_empty():
@@ -189,11 +238,12 @@ func tick(dt:float)->void:
 		else:
 			var spread:=0.35+0.65*(1.0-pow(1.0-clampf((float(d["age"])-0.3)/1.2,0,1),2.0))
 			var k:=SPLAT*spread*(0.35 if not pools else 1.0)*clampf(life-float(d["age"]),0.05,1)*sqrt(float(d.get("volume",1.0)))
-			if bool(d.get("trail",false)):
-				node.scale=Vector3(k*0.65,k,k*(1.7 if bool(d.get("drag",false)) else 1.25))
-			else:
-				node.scale=Vector3(k,k,k)
-				if bool(d.get("poly",false)):
+			if bool(d.get("poly",false)):
+				var shape:Vector3=d.get("shape",Vector3(POLY_SPREAD,1,POLY_SPREAD))
+				var settle:float=lerpf(0.75,1.0,smoothstep(0.0,0.24,float(d.age)))
+				var fade:float=clampf(life-float(d.age),0.05,1.0)
+				node.scale=Vector3(shape.x*settle*fade,0.15,shape.z*settle*fade)
+				if not bool(d.get("trail",false)):
 					var normal:Vector3=d.get("normal",Vector3.UP)
 					# Downhill movement projected along the contacted face, with a new
 					# collision query before a mark can cross an edge.
@@ -202,6 +252,8 @@ func tick(dt:float)->void:
 						var next:Vector3=node.position+downhill*dt*0.08
 						var surface:=owner.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(next+normal*0.025,next-normal*0.035))
 						if not surface.is_empty():node.position=surface.position+normal*0.004
+			else:
+				node.scale=Vector3(k,k,k)
 	_tracks(dt)
 func clear()->void:
 	for d in drops:d["node"].queue_free()
