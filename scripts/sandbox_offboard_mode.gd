@@ -459,6 +459,8 @@ func pivot_feet(f:PackedFloat32Array,eligible:bool,yaw_step:float,dt:float)->Pac
 	if u>=1.0:pivot_clock=-1.0
 	return f
 var mixamo_bank=preload("res://scripts/mixamo_motion.gd").new()
+var landing_motion:=""
+var landing_age:=0.0
 func _motion_basis(v:Vector3)->Vector3:
 	var forward:=Vector3(sin(core.yaw),0,cos(core.yaw))
 	var side:Vector3=forward.cross(Vector3.UP).normalized()
@@ -476,8 +478,9 @@ func directional_stride(f:PackedFloat32Array,travel:Vector3,armed:bool,grounded:
 		var ground:Dictionary=query(at+Vector3.UP*0.12,at-Vector3.UP*0.15,0.0)
 		if ground.is_empty() or at.y-float(ground.position.y)>0.07:
 			f=leg_ik(f,upper,desired,Vector3.UP,0.72,r,horizontal)
-	if not armed and host.sandbox.fighter_loadout=="Fighter" and gta_strike.is_empty() and melee_action.is_empty():
-		for upper in [14,18]:
+	if gta_strike.is_empty() and melee_action.is_empty():
+		var free_arms:Array=[14,18] if not armed and host.sandbox.fighter_loadout=="Fighter" else ([14] if armed and host.sandbox.equipped=="Gun" and not host.gun_two_hands else [])
+		for upper in free_arms:
 			var shoulder:Vector3=host.sandbox.brain._p(f,upper);var palm:Vector3=host.sandbox.brain._p(f,upper+2)
 			var flat:Vector3=core.horizontal(palm-shoulder)
 			f=arm(f,upper,palm+(flat.rotated(Vector3.UP,angle*0.40)-flat),Vector3.DOWN)
@@ -1008,6 +1011,7 @@ func overlay(f:PackedFloat32Array,armed:bool,attached:bool,palms:Array,hand_weig
 			var gun:PackedFloat32Array=host.recovery._sample(clip,phase)
 			if gun.size()==147:
 				for i in range(13,21):
+					if i<17 and host.sandbox.equipped=="Gun" and not host.gun_two_hands:continue
 					var parent:int=int(r[i]["parent"])
 					var rot:Quaternion=host.recovery._q(f,parent)*host.recovery._q(gun,parent).inverse()*host.recovery._q(gun,i)
 					host.recovery._write(f,i,host.recovery._p(f,i),rot.normalized());host.sandbox.player_tools._reattach(f,f,r,i,true)
@@ -1187,13 +1191,22 @@ func tick(move:Vector2,dt:float)->void:
 		f=blend(shifted,f,smoothstep(0,blend_duration,clip_blend))
 		var rig:Array=host.agents[id]["rig"]
 		for k in range(1,21):host.sandbox.player_tools._reattach(f,f,rig,k,true)
+	if out.attached and str(out.get("mode","")) in ["Catch","Mantle"]:
+		f=mixamo_air(f,"jump",clampf(float(out.get("parkour_phase",0.0)),0.0,1.0),0.16)
 	if out.attached or (not armed and float(out.hand_weight)>0.05):f=parkour_pose(f,out)
 	# Normal locomotion remains on its existing authored clips and stance solver.
 	var stride_eligible:bool=grounded and loop and core.mode in ["Walk","Run","Sprint"] and not out.attached and not core.surface_stairs and not core.ground_thin and normal.y>0.90 and core.slide.length()<1.1 and wall.is_empty() and clip_blend>=blend_duration and root_step.length()>0.001
 	f=directional_stride(f,core.velocity,armed,stride_eligible)
 	f=stabilize_stride(f,root_step,stride_eligible,dt)
 	if not out.attached and core.mode=="Air" and core.velocity.y>0.0:f=mixamo_air(f,"jump",clampf(core.air_time/0.24,0.0,1.0),0.33)
-	if not out.attached and core.mode=="Land" and fall_speed>4.0:f=mixamo_air(f,"land",clampf(t/0.65,0.0,1.0),0.18)
+	if was_air and core.mode=="Land":
+		landing_motion="roll" if fall_speed>5.5 and core.horizontal(core.velocity).length()>2.5 else ("land" if fall_speed>2.5 else "")
+		landing_age=0.0
+	if not out.attached and core.mode=="Land" and not landing_motion.is_empty():
+		landing_age+=dt
+		var landing_phase:float=clampf(landing_age/maxf(0.2,mixamo_bank.duration(landing_motion)),0.0,1.0)
+		f=mixamo_air(f,landing_motion,landing_phase,0.30*sin(landing_phase*PI))
+	else:landing_motion=""
 	var yaw_step:float=wrapf(core.yaw-old_yaw,-PI,PI)
 	var leg_grounded:bool=grounded and not out.attached and core.mode in ["Stand","Walk","Run","Sprint","Land"]
 	f=lower_body_ik(f,leg_grounded,normal,root_step,dt,yaw_step)

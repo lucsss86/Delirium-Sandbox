@@ -1068,8 +1068,7 @@ func _sync_static_mesh()->void:
 	box_cache_count=-1
 	if not native_static_mesh:_set_status("Native mesh setup failed; using existing box contacts (XL outer ground unavailable)")
 
-# The native box ABI has no per-prop mass. Give movable props bounded
-# reciprocal impulses from native contacting parts; retain the actual native solver.
+# Finite-mass SDK supplies actual solver impulses; bounded fallback is only for old libraries.
 func _native_mass_supported()->bool:
 	return runtime!=null and runtime.has_method("dynamic_box_support") and runtime.dynamic_box_support()
 func _apply_native_box_impulses()->void:
@@ -1181,7 +1180,9 @@ func _sync_boxes() -> void:
 		for section in range(cached["data"].size()/13):
 			masses.append_array(PackedFloat32Array([mass,com.x,-com.z,com.y,maxf(0.001,inertia.x),maxf(0.001,inertia.y),maxf(0.001,inertia.z)]));owners.append(p if mass>0.0 else null)
 	prop_box_packets=live_packets
-	if data==box_cache and spins==box_cache_spins and kinds==box_cache_kinds and masses==box_cache_mass and box_cache_count==data.size():return
+	if data==box_cache and spins==box_cache_spins and kinds==box_cache_kinds and masses==box_cache_mass and box_cache_count==data.size():
+		if dynamic_box_ready:box_owners=owners
+		return
 	var r: int = runtime.set_boxes(data)
 	if r >= 0: r = runtime.box_spins(spins)
 	if r >= 0: r = runtime.box_kinds(kinds)

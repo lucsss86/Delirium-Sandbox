@@ -20,6 +20,7 @@ const TAB_H=[36.0,36.0,37.0,37.0]
 func _init(studio)->void:host=studio
 func _art(name:String)->Texture2D:
 	if name=="Body Parts":return preload("res://assets/ui/polished/exact_BodyParts.svg")
+	if name=="Tools":return preload("res://assets/ui/polished/exact_Tools.svg")
 	return load("res://assets/ui/polished/exact_"+name+".png") as Texture2D
 func _feedback(b:Button)->void:
 	if is_instance_valid(click_audio):
@@ -79,7 +80,7 @@ func build(root:Control)->void:
 	for name in TOOL_RECTS:
 		var tuning:String={"Push":"Push tuning","Shoot":"Gun tuning","Grab":"Grab tuning","Body Parts":"Body Parts","Tools":"Complex Mechanisms"}.get(name,"")
 		var label:String={"Walk":"Walk Here","Look":"Look at click","Remove":"Remove clicked","Spawn":"Spawn menu","Shoot":"Gun / shoot"}.get(name,name)
-		rail_buttons[name]=_button(label,"Grab" if name=="Tools" else name,_tool.bind(name),tuning,name=="Tools")
+		rail_buttons[name]=_button(label,name,_tool.bind(name),tuning)
 		UI.tool_style(rail_buttons[name]);GlassUI.tool_button(rail_buttons[name],name)
 	controls["Menu"]=_button("Menu","Menu",_toggle.bind("Quick controls"))
 	controls["Pause"]=_button("Pause / resume","Pause",func():
