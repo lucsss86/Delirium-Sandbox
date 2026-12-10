@@ -29,7 +29,7 @@ func _body(part:int,at:Transform3D,source:int=-1)->RigidBody3D:
 	if not host._can_add_prop() or part<0 or part>=host.rig.size():return null
 	var r:Dictionary=host.agents[source].rig[part] if host.agents.has(source) else host.rig[part]
 	var b:=RigidBody3D.new();var radius:float=float(r.radius);var half:float=float(r.half)
-	b.mass=clampf(float(r.get("mass",2.0)),.3,12.0);b.continuous_cd=true
+	b.mass=clampf(float(r.get("mass",2.0)),.3,12.0);b.continuous_cd=true;b.linear_damp=0.7;b.angular_damp=2.0
 	var c:=CollisionShape3D.new();var mi:=MeshInstance3D.new()
 	var size:=Vector3(radius,half+radius,radius)*2.0
 	if r.get("boxed")!=null:
@@ -188,7 +188,7 @@ func tick(_dt:float)->void:
 			if error.w<0.0:error=-error
 			var axis:=Vector3.ZERO
 			if absf(error.w)<0.99999:axis=error.get_axis()*error.get_angle()
-			var torque:Vector3=(axis*18.0-(body.angular_velocity-parent_body.angular_velocity)*3.0).limit_length(24.0)
+			var torque:Vector3=(axis*10.0-(body.angular_velocity-parent_body.angular_velocity)*4.0).limit_length(12.0)
 			body.apply_torque(torque)
 			if not parent_body.freeze:parent_body.apply_torque(-torque)
 			continue
@@ -199,6 +199,6 @@ func tick(_dt:float)->void:
 		if body.freeze or not host.running:continue
 		var row:=PackedFloat32Array([float(part),0,0,0,1,0,0,0])
 		_append_q(row,ZUP.inverse()*body.global_basis.get_rotation_quaternion());_append_v(row,ZUP.inverse()*body.angular_velocity)
-		_append_q(row,a.neutral);_append_q(row,a.reaction);row.append_array(PackedFloat32Array([18,3,24,1]))
+		_append_q(row,a.neutral);_append_q(row,a.reaction);row.append_array(PackedFloat32Array([10,4,12,1]))
 		var out:PackedFloat32Array=host.runtime.appendage_drives(id,row)
 		if out.size()==5 and out[4]<2.0:body.apply_torque(ZUP*Vector3(out[0],out[1],out[2]))

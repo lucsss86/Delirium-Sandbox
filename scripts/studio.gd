@@ -1361,6 +1361,7 @@ func _physics_process(delta:float) -> void:
 				else:_walk_actor(selected,move,yaw,1.0/60.0,drag_id==selected,PCBindings.down("sprint") or (sandbox!=null and sandbox.sprint))
 		if not player_mode and sandbox!=null:sandbox.brain.tick(1.0/60.0,Vector2.ZERO)
 		_click_walk_tick(1.0/60.0)
+		_animal_walk_tick()
 		_gta_task_tick(1.0/60.0)
 		_taxi_hold_tick(1.0/60.0)
 		if _delirium_awareness_active():awareness_controller.tick(1.0/60.0)
@@ -2036,6 +2037,7 @@ func _pick_pointer(from:Vector3,direction:Vector3) -> void:
 	if not object_hit.is_empty() and object_hit.collider.has_meta("sdk_animal") and from.distance_to(object_hit.position)<closest and tool in ["Grab","Push","Remove"]:
 		var a:int=int(object_hit.collider.get_meta("sdk_animal"));var part:int=int(object_hit.collider.get_meta("sdk_part"))
 		if sdk_animals.has(a):
+			selected_animal=a
 			if tool=="Remove":_sdk_remove_animal(a)
 			elif tool=="Push":runtime.animal_hit(a,part,object_hit.position,direction*strength*0.35,0.0)
 			else:_sdk_begin_animal_grab(a,part,object_hit.position,from)
@@ -2068,6 +2070,11 @@ func _pick_pointer(from:Vector3,direction:Vector3) -> void:
 		sandbox.play_gun_audio(sound_at,weapon_idx)
 	if tool in ["Walk","Look"]:
 		var where:Vector3=object_hit.get("position",point if best_id>=0 else from+direction*5.0)
+		if tool=="Walk" and not object_hit.is_empty() and object_hit.collider.has_meta("sdk_animal") and from.distance_to(where)<closest:
+			selected_animal=int(object_hit.collider.get_meta("sdk_animal"));selected=-1;_set_status("Animal selected • choose Walk Here destination");return
+		if tool=="Walk" and sdk_animals.has(selected_animal) and selected<0:
+			if not object_hit.is_empty():animal_walk_targets[selected_animal]=where;_set_status("Animal Walk Here")
+			return
 		if agents.has(selected):
 			if tool=="Look":runtime.look_at(selected,where)
 			elif not object_hit.is_empty() or best_id>=0:
@@ -2123,7 +2130,8 @@ func _pick_pointer(from:Vector3,direction:Vector3) -> void:
 	selected = best_id
 	_release_native_authority(best_id)
 	if sandbox!=null:
-		sandbox.selected_body=best_id;sandbox.selected_prop=null
+		sandbox.selected_body=best_id;sandbox.selected_part=best_part;sandbox.selected_prop=null
+		if tool=="Grab":sandbox.release_part_pin(best_id,best_part)
 		if recovery.frozen.has(best_id):recovery.freeze(best_id,false)
 		if recovery.action_states.has(best_id):recovery.interrupt_action(best_id)
 	if tool == "Look":
@@ -2433,7 +2441,7 @@ func _update_layout() -> void:
 		mobile_hud.offset_top=top_h
 		mobile_hud.offset_right=0
 		mobile_hud.offset_bottom=-bottom_h
-		mobile_hud.visible=(session_mode!=4 or free_move) and touch_hud and (free_move or taxi_drive or (player_mode and not ui_hidden and not drawer.visible))
+		mobile_hud.visible=(session_mode!=4 or free_move) and touch_hud and (free_move or taxi_drive or ((player_mode or session_mode==0) and not ui_hidden and not drawer.visible))
 		mobile_hud.freecam_mode=free_move
 		mobile_hud.taxi_mode=taxi_drive
 		mobile_hud.physical_mode=session_mode==2
@@ -4934,6 +4942,8 @@ func _sdk_update_animals()->void:
 				obj.colliders[i].transform=pose
 func _sdk_remove_animal(id:int)->void:
 	if not sdk_animals.has(id):return
+	animal_walk_targets.erase(id)
+	if selected_animal==id:selected_animal=-1
 	if animal_drag_id==id:_end_pointer()
 	if runtime!=null:runtime.animal_remove(id)
 	if is_instance_valid(sdk_animals[id].root):
@@ -5010,6 +5020,17 @@ func _sdk_animal_impulse()->void:
 		runtime.animal_hit(id,0,pos,Vector3(120.0,15.0,0.0),0.0)
 		_set_status("Animal test impulse: "+str(runtime.animal_state(id)))
 
+var selected_animal:int=-1
+var animal_walk_targets:Dictionary={}
+func _animal_walk_tick()->void:
+	for id in animal_walk_targets.keys():
+		if not sdk_animals.has(id):animal_walk_targets.erase(id);continue
+		var f:PackedFloat32Array=runtime.animal_frames(id)
+		if f.size()<7:continue
+		var center:=Vector3(f[0],f[2],-f[1]);var delta:Vector3=Vector3(animal_walk_targets[id])-center;delta.y=0
+		if delta.length()<0.55:
+			runtime.animal_move(id,Vector3.ZERO);animal_walk_targets.erase(id)
+		else:runtime.animal_move(id,delta.normalized())
 func _sdk_animal_move_last(moving:bool)->void:
 	if sdk_animals.is_empty():return
 	var id:int=sdk_animals.keys().back()

@@ -227,6 +227,8 @@ func _layout()->void:
 	else:
 		_add("Rise",Vector2(x,y),r)
 		_add("Camera",Vector2(x,y-gap),r)
+		_add("Freeze",Vector2(x+direction*gap,y),r*0.84)
+		_add("Unfreeze",Vector2(x+direction*gap,y-gap),r*0.84)
 	# Physgun rotation is a dedicated contextual action above the joystick.
 	if not taxi_mode and not freecam_mode and sandbox_mode and equipped=="Physgun" and not actions.has("PhysFire"):
 		var at:=center-Vector2(0,radius+r+margin*0.65)

@@ -1376,6 +1376,7 @@ func tick(dt:float,player_move:Vector2)->void:
 	for id in sandbox.roles.keys():
 		if custom_rise.has(id) or (host.agents.has(id) and host.monsters.relentless(id) and host.runtime.is_fallen(id)):
 			if _custom_body_rise(id,dt):continue
+			if host.auto_recovery and host.monsters.relentless(id) and host.runtime.is_fallen(id) and not host.recovery.shot_locked(id) and not host.freefall_actors.has(id):continue
 		if living.vehicles.tick(id,dt) or living.motion.seat_tick(id,dt):continue
 		if host._skate_owns(id) or fatal_motion.has(id):continue
 		if sandbox._alive(id) and (not actions.has(id) or (id!=sandbox.hero and actions[id]["kind"]=="Box guard")) and not (id==sandbox.hero and manual_guard) and time>=float(stamina_wait.get(id,0.0)):
@@ -1532,6 +1533,9 @@ func _rise_write_rotation(out:PackedFloat32Array,k:int,q:Quaternion)->void:
 
 func _custom_body_rise(id:int,dt:float)->bool:
 	var active:bool=custom_rise.has(id)
+	var monster:bool=host.monsters.relentless(id)
+	if monster and host.auto_recovery and host.runtime.is_fallen(id) and host.runtime.task_running(id) and not host.recovery.shot_locked(id) and not host.freefall_actors.has(id) and host.runtime.velocity(id).length()<0.75:
+		host.runtime.task(id,"stop")
 	if not host.auto_recovery or not sandbox._alive(id) or host.drag_id==id or host.recovery.frozen.has(id) or host.recovery.active(id) or host.recovery.shot_locked(id) or host.runtime.task_running(id) or host.freefall_actors.has(id) or host._native_owns(id) or host._awareness_busy(id) or restrained.has(id) or (host.fire_system!=null and host.fire_system.active(id)):
 		if active:_rise_stop(id)
 		return false
@@ -1554,10 +1558,10 @@ func _custom_body_rise(id:int,dt:float)->bool:
 		if active:_rise_stop(id)
 		return false
 	if not active:
-		if not rt.is_fallen(id) or not host.recovery._grounded_for_getup(id,f) or velocity.length()>0.55:
+		if not rt.is_fallen(id) or not host.recovery._grounded_for_getup(id,f) or velocity.length()>(0.85 if monster else 0.55):
 			ground_wait.erase(id);return false
 		ground_wait[id]=float(ground_wait.get(id,0.0))+dt
-		if float(ground_wait[id])<0.65:return true
+		if float(ground_wait[id])<(0.28 if monster else 0.65):return true
 		if not host.recovery.recovery_clear(id,f):return false
 		if actions.has(id):finish(id)
 		queued_combat.erase(id);_release_manual(id);_stop_learned(id);emotions.release(id)
@@ -1590,6 +1594,9 @@ func _custom_body_rise(id:int,dt:float)->bool:
 		state.phase=2;state.phase_t=0.0;phase=2
 	if phase==2 and body_up.y>0.65 and feet:
 		state.phase=3;state.phase_t=0.0;phase=3
+	# Advance a stalled distorted rig only while physically supported.
+	if monster and phase<2 and not supports.is_empty() and float(state.phase_t)>1.1:
+		phase+=1;state.phase=phase;state.phase_t=0.0
 	var leg_length:float=maxf(0.25,(_p(f,1).distance_to(_p(f,2))+_p(f,2).distance_to(_p(f,3))+_p(f,4).distance_to(_p(f,5))+_p(f,5).distance_to(_p(f,6)))*0.5)
 	var hip_height:float=pelvis.y-floor.y
 	var out:PackedFloat32Array=f.duplicate()
@@ -1633,6 +1640,11 @@ func _custom_body_rise(id:int,dt:float)->bool:
 	var mass:float=0.0
 	for k in range(21):
 		if not rt.is_severed(id,k):mass+=float(r[k].mass)
+	if monster and phase>=1 and not supports.is_empty():
+		var support_lift:float=clampf((leg_length*0.82-hip_height)*5.0-velocity.y*2.2,0.0,4.5)*mass*dt
+		rt.impulse(id,0,pelvis,Vector3.UP*support_lift)
+		var chest_goal:Vector3=(Vector3.UP-body_up).limit_length(0.75)*mass*dt*2.2
+		rt.impulse(id,10,chest,chest_goal);rt.impulse(id,0,pelvis,-chest_goal)
 	# A bounded equal/opposite shoulder couple rolls a grounded supine body.
 	if not supports.is_empty() and phase==0:
 		var roll_sign:float=1.0 if face.dot(side)>=0.0 else -1.0

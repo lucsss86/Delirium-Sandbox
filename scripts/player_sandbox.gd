@@ -19,6 +19,8 @@ var hero_combo:=0
 var hero_queued:=false
 var selected_prop: RigidBody3D
 var selected_body := -1
+var selected_part:int=-1
+var part_pins:Dictionary={}
 var physics_distance := 3.0
 var ai_enabled := true
 var sprint := false
@@ -171,11 +173,12 @@ func remove(id:int)->void:
 	if id==hero:
 		if studio.offboard_sandbox!=null:studio.offboard_sandbox.leave()
 		player_tools.reset();hero=-1;hero_melee.clear();hero_queued=false;fighter_loadout="Fighter"
-	if id==selected_body:selected_body=-1
+	part_pins.erase(id)
+	if id==selected_body:selected_body=-1;selected_part=-1
 func clear()->void:
 	if studio.offboard_sandbox!=null:studio.offboard_sandbox.leave()
 	player_tools.reset()
-	brain.clear();weapon_fx.clear()
+	brain.clear();weapon_fx.clear();part_pins.clear();selected_part=-1
 	hero_melee.clear();hero_queued=false;hero_combo=0
 	sense_positions.clear();sense_velocities.clear();roles.clear();brains.clear();pending.clear();last_attack.clear();role_weapon.clear();undo_stack.clear();hero=-1;selected_body=-1;selected_prop=null
 	simulation_time=0.0;ai_clock=0.0;held_fire_at=0.0
@@ -623,18 +626,38 @@ func beam_tick()->void:
 	var pixel:Vector2=studio.cam.unproject_position(end)*sz/Vector2(studio.render_view.size).max(Vector2.ONE)
 	grab_overlay.points=PackedVector2Array([Vector2(sz.x*0.78,sz.y*0.93),pixel])
 	grab_dot.position=pixel;grab_overlay.show()
+func release_part_pin(id:int,part:int)->void:
+	if not part_pins.has(id) or not part_pins[id].has(part):return
+	if studio.agents.has(id):studio.runtime.release(id,part)
+	part_pins[id].erase(part)
+	if part_pins[id].is_empty():part_pins.erase(id)
 func freeze_target(on:bool)->void:
 	if on:player_tools.fire_held=false
 	if is_instance_valid(studio.drag_prop):selected_prop=studio.drag_prop
-	if studio.drag_id>=0:selected_body=studio.drag_id;selected_prop=null
+	var anchor:=Vector3.INF
+	if studio.drag_id>=0:
+		selected_body=studio.drag_id;selected_part=studio.drag_part;selected_prop=null
+		var f:PackedFloat32Array=studio.runtime.part_frames(selected_body);var j:int=selected_part*7
+		if j>=0 and f.size()>=j+7:
+			var q:Quaternion=studio.ZUP*Quaternion(f[j+3],f[j+4],f[j+5],f[j+6])
+			anchor=Vector3(f[j],f[j+2],-f[j+1])+q*studio.grab_anchor_local
 	studio._end_pointer()
 	if is_instance_valid(selected_prop):
 		if bool(selected_prop.get_meta("map_geometry",false)):studio._set_status("Map geometry stays anchored");return
 		selected_prop.freeze=on
 		if not on:selected_prop.sleeping=false
-	elif studio.agents.has(selected_body):
-		studio._release_native_authority(selected_body)
-		studio.recovery.freeze(selected_body,on)
+	elif studio.agents.has(selected_body) and selected_part>=0:
+		if not on:
+			release_part_pin(selected_body,selected_part)
+		else:
+			if not anchor.is_finite():studio._set_status("Grab the part you want to pin first");return
+			studio._release_native_authority(selected_body)
+			release_part_pin(selected_body,selected_part)
+			if studio.runtime.grab(selected_body,selected_part,anchor,anchor)<0:
+				studio._set_status("Native part pin failed");return
+			if not part_pins.has(selected_body):part_pins[selected_body]={}
+			part_pins[selected_body][selected_part]=anchor
+		studio._set_status("Part anchored; other joints remain physical" if on else "Part anchor released");return
 	studio._set_status("Physgun: frozen" if on else "Physgun: released freeze")
 func rotate_target(axis:Vector3,angle:float)->void:
 	if player_tools.equipped():
@@ -679,6 +702,9 @@ func throw_held()->void:
 		studio._end_pointer();studio.runtime.impulse(id,part,pos,direction*studio.strength*1.5)
 func unfreeze_all()->void:
 	studio._end_pointer()
+	for id in part_pins.keys():
+		for part in part_pins[id].keys():release_part_pin(id,part)
+	part_pins.clear()
 	for p in studio.props:
 		if is_instance_valid(p) and not bool(p.get_meta("map_geometry",false)):p.freeze=false;p.sleeping=false
 	for id in studio.recovery.frozen.keys():studio.recovery.freeze(id,false)
