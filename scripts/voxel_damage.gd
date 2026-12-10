@@ -6,6 +6,8 @@ const HOLE:=0.03
 const DIRS: Array[Vector3]=[Vector3.RIGHT,Vector3.LEFT,Vector3.UP,Vector3.DOWN,Vector3.BACK,Vector3.FORWARD]
 var states:Dictionary={}
 var wound_mat:StandardMaterial3D
+var low_poly:bool=false
+var fx
 func _init()->void:
 	wound_mat=StandardMaterial3D.new()
 	wound_mat.vertex_color_use_as_albedo=true
@@ -61,6 +63,7 @@ func _is_dug(s:Dictionary,p:Vector3)->bool:
 	return i>=0 and s["dug"][i]!=0
 func hit(node:MeshInstance3D,part:Dictionary,at:Vector3,direction:Vector3,scale:float=1.0,mode:String="shot",blade:Vector3=Vector3.ZERO)->Dictionary:
 	if not is_instance_valid(node):return {}
+	if fx!=null:fx.track_wound(node,at,-direction)
 	var key:=node.get_instance_id()
 	if not states.has(key):
 		states[key]=_make(node,part)
@@ -110,6 +113,22 @@ func hit(node:MeshInstance3D,part:Dictionary,at:Vector3,direction:Vector3,scale:
 			t+=VOX*0.5
 	if not changed:return {}
 	s["alive"]=alive;s["dug"]=dug
+	if low_poly:
+		# Irregular surface geometry rather than exposed pixel-style faces.
+		var mark:=MeshInstance3D.new();var surf:=SurfaceTool.new();surf.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var normal:Vector3=-dir;var u:Vector3=normal.cross(Vector3.UP if absf(normal.y)<0.9 else Vector3.RIGHT).normalized();var v:Vector3=normal.cross(u)
+		var center:Vector3=local+normal*0.002
+		for k in range(10):
+			var a:float=TAU*float(k)/10.0;var b:float=TAU*float(k+1)/10.0
+			surf.set_normal(normal);surf.set_color(Color(0.30,0.02,0.025));surf.add_vertex(center)
+			for angle in [a,b]:
+				var rr:float=hole*(0.84+0.17*sin(angle*3.0+float(key%7)))
+				surf.set_normal(normal);surf.set_color(Color(0.55,0.04,0.05));surf.add_vertex(center+(u*cos(angle)+v*sin(angle))*rr)
+		mark.mesh=surf.commit();mark.material_override=wound_mat
+		var root:MeshInstance3D=s["wound"]
+		if root.get_child_count()>=12:root.get_child(0).queue_free()
+		root.add_child(mark)
+		return {"exit":node.to_global(exit_local)} if has_exit and mode=="pierce" else {}
 	# The original retains undamaged smooth skin and removes triangles beside dug cells.
 	if not s["boxed"]:
 		var source:Mesh=s["original"]

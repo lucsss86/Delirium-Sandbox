@@ -9,6 +9,12 @@ const SPLAT := 0.3
 var owner:Node3D
 var enabled:=true
 var pools:=true
+var poly:bool=false
+var poly_mesh:SphereMesh
+var poly_splats:Array[ArrayMesh]=[]
+var wounds:Array[Dictionary]=[]
+var tracks:Dictionary={}
+var track_clock:float=0.0
 var drops:Array[Dictionary]=[]
 var mesh:BoxMesh
 var shades:Array[StandardMaterial3D]=[]
@@ -17,6 +23,7 @@ var pool_material:StandardMaterial3D
 func _init(root:Node3D)->void:
 	owner=root
 	mesh=BoxMesh.new();mesh.size=Vector3.ONE*SIZE
+	poly_mesh=SphereMesh.new();poly_mesh.radius=SIZE*0.48;poly_mesh.height=SIZE;poly_mesh.radial_segments=6;poly_mesh.rings=3
 	pool_material=StandardMaterial3D.new();pool_material.vertex_color_use_as_albedo=true;pool_material.roughness=0.25;pool_material.cull_mode=BaseMaterial3D.CULL_DISABLED
 	for c in [Color(0.75,0.02,0.03),Color(0.55,0.0,0.02),Color(0.95,0.12,0.08)]:
 		var m:=StandardMaterial3D.new();m.albedo_color=c;m.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;shades.append(m)
@@ -25,9 +32,12 @@ func emit(at:Vector3,dir:Vector3,count:int)->void:
 	for i in range(count):
 		if drops.size()>=MAX:
 			var oldest:Dictionary=drops.pop_front();oldest["node"].queue_free()
-		var node:=MeshInstance3D.new();node.mesh=mesh;node.material_override=shades[i%3];node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;owner.add_child(node);node.position=at
+		var node:=MeshInstance3D.new();node.mesh=poly_mesh if poly else mesh;node.material_override=shades[i%3];node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;owner.add_child(node);node.position=at
 		var v:=dir.normalized()*randf_range(0.4,2.4)+Vector3(randf_range(-1,1),randf_range(0.3,1.5),randf_range(-1,1))
-		drops.append({"node":node,"v":v,"age":0.0,"landed":false})
+		if poly:
+			v=dir.normalized()*randf_range(0.8,3.2)+Vector3(randf_range(-0.5,0.5),randf_range(0.2,1.2),randf_range(-0.5,0.5))
+			node.scale=Vector3.ONE*randf_range(0.45,1.0)
+		drops.append({"node":node,"v":v,"age":0.0,"landed":false,"poly":poly,"volume":1.0})
 var blunt_nodes:Array[Node3D]=[]
 func emit_blunt(at:Vector3,normal:Vector3,speed:float)->void:
 	if not is_instance_valid(owner):return
@@ -54,7 +64,80 @@ func emit_blunt(at:Vector3,normal:Vector3,speed:float)->void:
 		tween.tween_property(spark,"scale",Vector3.ONE*0.15,0.18)
 	tween.tween_property(mat,"albedo_color:a",0.0,0.18)
 	tween.chain().tween_callback(root.queue_free)
+func track_wound(node:Node3D,point:Vector3,direction:Vector3)->void:
+	if not poly or not enabled or not is_instance_valid(node):return
+	if wounds.size()>=20:wounds.pop_front()
+	wounds.append({"body":weakref(node),"local":node.to_local(point),"dir":node.global_basis.inverse()*direction,"time":4.0,"next":0.10})
+func _drips(dt:float)->void:
+	for i in range(wounds.size()-1,-1,-1):
+		var w:Dictionary=wounds[i];var node:Variant=w.body.get_ref()
+		w.time=float(w.time)-dt;w.next=float(w.next)-dt
+		if not poly or not enabled or w.time<=0.0 or not is_instance_valid(node):wounds.remove_at(i);continue
+		if w.next<=0.0:
+			w.next=0.28+randf()*0.18
+			emit(node.to_global(w.local)+Vector3.DOWN*0.018,Vector3.DOWN,1)
+			if not drops.is_empty():drops.back().v=Vector3.DOWN*0.20
+func _ensure_poly_splats()->void:
+	if not poly_splats.is_empty():return
+	for i in range(8):poly_splats.append(_poly_splat(i))
+func _poly_splat(seed:int)->ArrayMesh:
+	var rng:=RandomNumberGenerator.new();rng.seed=seed*2654435761+4321
+	var surf:=SurfaceTool.new();surf.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rim:Array[Vector3]=[]
+	for i in range(14):
+		var angle:float=TAU*float(i)/14.0;var rad:float=rng.randf_range(0.26,0.49)
+		rim.append(Vector3(cos(angle)*rad,0,sin(angle)*rad))
+	for i in range(rim.size()):
+		surf.set_normal(Vector3.UP);surf.set_color(Color(0.34,0.018,0.025));surf.add_vertex(Vector3(0,0.009,0))
+		for p in [rim[i],rim[(i+1)%rim.size()]]:
+			surf.set_normal(Vector3.UP);surf.set_color(Color(0.53,0.025,0.035));surf.add_vertex(p)
+	return surf.commit()
+func _stamp(at:Vector3,normal:Vector3,heading:Vector3,dragging:bool)->void:
+	if drops.size()>=MAX:
+		var oldest:Dictionary=drops.pop_front();oldest.node.queue_free()
+	_ensure_poly_splats()
+	var node:=MeshInstance3D.new();node.mesh=poly_splats[randi()%8];node.material_override=pool_material;node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	owner.add_child(node);node.global_position=at+normal*0.004
+	var forward:Vector3=(heading-normal*heading.dot(normal)).normalized()
+	if forward.length_squared()<0.01:forward=Vector3.FORWARD
+	node.global_basis=Basis(forward.cross(normal).normalized(),normal,-forward).orthonormalized()
+	drops.append({"node":node,"v":Vector3.ZERO,"age":0.0,"landed":true,"poly":true,"volume":0.30 if dragging else 0.18,"normal":normal,"trail":true,"drag":dragging})
+func _tracks(dt:float)->void:
+	if not poly or not enabled or not pools:tracks.clear();return
+	track_clock+=dt
+	if track_clock<0.15:return
+	track_clock=0.0
+	var floor_pools:Array=[]
+	for d in drops:
+		if bool(d.get("poly",false)) and bool(d.get("landed",false)) and not bool(d.get("trail",false)) and Vector3(d.get("normal",Vector3.UP)).y>0.7:
+			floor_pools.append(d)
+	if floor_pools.is_empty() and tracks.is_empty():return
+	var host:Variant=owner;var runtime:Variant=host.get("runtime");var agents:Variant=host.get("agents")
+	if runtime==null or not agents is Dictionary:return
+	var active:Dictionary={};var stamps:int=0
+	for id in agents:
+		var f:PackedFloat32Array=runtime.part_frames(id)
+		if f.size()!=147:continue
+		for part in [3,6,0]:
+			if part==0 and not runtime.is_fallen(id):continue
+			if runtime.is_severed(id,part) or not runtime.contact(id,part):continue
+			var p:=Vector3(f[part*7],f[part*7+2],-f[part*7+1])
+			var key:String=str(id)+":"+str(part);var tr:Dictionary=tracks.get(key,{"charge":0.0,"last":p})
+			for d in floor_pools:
+				if not is_instance_valid(d.node):continue
+				var gap:Vector3=d.node.global_position-p;gap.y=0
+				if gap.length()<0.18*sqrt(float(d.get("volume",1.0))) and absf(d.node.global_position.y-p.y)<0.35:
+					tr.charge=1.0;break
+			var move:Vector3=p-Vector3(tr.last);move.y=0
+			if float(tr.charge)>0.05 and move.length()>(0.15 if part==0 else 0.24) and stamps<8:
+				var hit:=owner.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(p+Vector3.UP*0.10,p-Vector3.UP*0.4))
+				if not hit.is_empty() and Vector3(hit.normal).y>0.65:
+					_stamp(hit.position,hit.normal,move,part==0);stamps+=1
+					tr.charge=float(tr.charge)*0.67;tr.last=p
+			if float(tr.charge)>0.05:active[key]=tr
+	tracks=active
 func tick(dt:float)->void:
+	_drips(dt)
 	for i in range(drops.size()-1,-1,-1):
 		var d:Dictionary=drops[i]
 		var node:MeshInstance3D=d["node"]
@@ -76,19 +159,44 @@ func tick(dt:float)->void:
 				normal=normal.normalized()
 				node.position=at+normal*0.003
 				node.quaternion=Quaternion(Vector3.UP,normal)
-				if splats.is_empty():
-					for variant_index in range(8):splats.append(_pixel_splat(variant_index))
-				node.mesh=splats[i%8]
+				if bool(d.get("poly",false)):
+					_ensure_poly_splats();node.mesh=poly_splats[i%8]
+					d["normal"]=normal;d["volume"]=1.0
+					if normal.y>0.65:
+						for other in drops:
+							if other==d or not bool(other.get("poly",false)) or not bool(other.get("landed",false)) or bool(other.get("trail",false)):continue
+							var target:MeshInstance3D=other.node
+							if is_instance_valid(target) and target.position.distance_to(node.position)<0.10 and Vector3(other.get("normal",Vector3.UP)).dot(normal)>0.85:
+								other.volume=minf(5.0,float(other.get("volume",1.0))+0.35)
+								node.queue_free();drops.remove_at(i);break
+						if node.is_queued_for_deletion():continue
+				else:
+					if splats.is_empty():
+						for variant_index in range(8):splats.append(_pixel_splat(variant_index))
+					node.mesh=splats[i%8]
 				node.material_override=pool_material
 				d["landed"]=true;d["v"]=Vector3.ZERO;d["age"]=0.0
 			else:node.position=next;d["v"]=v
 		else:
 			var spread:=0.35+0.65*(1.0-pow(1.0-clampf((float(d["age"])-0.3)/1.2,0,1),2.0))
-			var k:=SPLAT*spread*(0.35 if not pools else 1.0)*clampf(life-float(d["age"]),0.05,1)
-			node.scale=Vector3(k,k,k)
+			var k:=SPLAT*spread*(0.35 if not pools else 1.0)*clampf(life-float(d["age"]),0.05,1)*sqrt(float(d.get("volume",1.0)))
+			if bool(d.get("trail",false)):
+				node.scale=Vector3(k*0.65,k,k*(1.7 if bool(d.get("drag",false)) else 1.25))
+			else:
+				node.scale=Vector3(k,k,k)
+				if bool(d.get("poly",false)):
+					var normal:Vector3=d.get("normal",Vector3.UP)
+					# Downhill movement projected along the contacted face, with a new
+					# collision query before a mark can cross an edge.
+					var downhill:Vector3=Vector3.DOWN-normal*Vector3.DOWN.dot(normal)
+					if downhill.length_squared()>0.20 and float(d.age)<1.0:
+						var next:Vector3=node.position+downhill*dt*0.08
+						var surface:=owner.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(next+normal*0.025,next-normal*0.035))
+						if not surface.is_empty():node.position=surface.position+normal*0.004
+	_tracks(dt)
 func clear()->void:
 	for d in drops:d["node"].queue_free()
-	drops.clear()
+	drops.clear();wounds.clear();tracks.clear()
 
 # Same 12-pixel stepped splat idea as Delirium's splat_mesh. The original
 # deterministic organic profile and discrete depth levels are retained here.

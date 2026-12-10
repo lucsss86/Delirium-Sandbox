@@ -47,13 +47,30 @@ func flash(id:int,origin:Vector3,dir:Vector3,weapon_name:String)->void:
 		instance.material_override=material;node.add_child(instance);instance.rotation.x=-PI/2.0;instance.rotation.z=rng.randf_range(-0.3,0.3);instance.position.z=-mesh.height*0.5
 	var light:=OmniLight3D.new();light.light_color=Color(1.0,0.68,0.32);light.light_energy=1.8;light.omni_range=2.1;light.shadow_enabled=false;node.add_child(light)
 	var tween:Tween=node.create_tween().set_parallel(true);tween.tween_property(node,"scale",Vector3(0.15,0.15,0.42),0.085);tween.tween_property(light,"light_energy",0.0,0.065);tween.chain().tween_callback(node.queue_free)
+func _sound_profile(family_name:String,variant:int)->AudioStreamWAV:
+	var sr:int=22050
+	var duration:float=float({"pistol":0.26,"smg":0.22,"rifle":0.34,"shotgun":0.43,"heavy":0.50}.get(family_name,0.28))
+	var frames:int=int(sr*duration);var bytes:=PackedByteArray();bytes.resize(frames*2)
+	var random:=RandomNumberGenerator.new();random.seed=1000+hash(family_name)+variant*73
+	var low:float=0.0;var previous:float=0.0
+	var power:float=float({"pistol":0.75,"smg":0.65,"rifle":0.9,"shotgun":1.0,"heavy":1.0}.get(family_name,0.8))
+	var pitch:float=float({"pistol":155.0,"smg":190.0,"rifle":105.0,"shotgun":72.0,"heavy":52.0}.get(family_name,150.0))
+	for i in range(frames):
+		var t:float=float(i)/float(sr);var noise:float=random.randf_range(-1,1)
+		low=lerpf(low,noise,0.09);var high:float=noise-previous*0.70;previous=noise
+		var transient:float=high*exp(-t*105.0)*0.46
+		var body:float=(low*0.75+sin(TAU*pitch*t)*0.25)*exp(-t*28.0)*power
+		var tail:float=(noise*0.25+low*0.75)*exp(-t*11.0)*0.20
+		var click:float=0.0
+		if t>0.045 and t<0.067:click=high*exp(-(t-0.045)*175.0)*0.13
+		var value:float=tanh((transient+body+tail+click)*1.8)*clampf((duration-t)*70.0,0.0,1.0)
+		bytes.encode_s16(i*2,int(clampf(value,-0.98,0.98)*32767.0))
+	var wav:=AudioStreamWAV.new();wav.format=AudioStreamWAV.FORMAT_16_BITS;wav.mix_rate=sr;wav.stereo=false;wav.data=bytes
+	return wav
 func audio(origin:Vector3,family_name:String,volume:float)->void:
-	var path:String="res://assets/sfx/gun_"+family_name+"_%d.wav"%rng.randi_range(0,2)
-	if not streams.has(path):
-		var stream:AudioStream=null
-		if ResourceLoader.exists(path):stream=ResourceLoader.load(path) as AudioStream
-		if stream==null and FileAccess.file_exists(path):stream=AudioStreamWAV.load_from_file(path)
-		streams[path]=stream
+	var variant:int=rng.randi_range(0,2)
+	var path:String="procedural:"+family_name+":"+str(variant)
+	if not streams.has(path):streams[path]=_sound_profile(family_name,variant)
 	var audio_stream:AudioStream=streams[path]
 	if audio_stream==null:return
 	var player:=AudioStreamPlayer3D.new();player.stream=audio_stream;player.volume_db=volume;player.pitch_scale=rng.randf_range(0.96,1.04);player.unit_size=5.0;player.max_distance=65.0
