@@ -1,6 +1,6 @@
 extends RefCounted
 ## Marching tetrahedra over the original persistent damage field.
-## No decals: the surface is the boundary of remaining occupied cells.
+## Only the local damaged boundary is rebuilt. The original skin stays intact.
 const OFFSETS=[Vector3i(0,0,0),Vector3i(1,0,0),Vector3i(1,1,0),Vector3i(0,1,0),Vector3i(0,0,1),Vector3i(1,0,1),Vector3i(1,1,1),Vector3i(0,1,1)]
 const TETS=[[0,5,1,6],[0,1,2,6],[0,2,3,6],[0,3,7,6],[0,7,4,6],[0,4,5,6]]
 static func _cell(c:Vector3i,n:Vector3i)->int:
@@ -34,7 +34,7 @@ static func build(state:Dictionary,voxel:float,skin_color:Color)->ArrayMesh:
 						else:
 							outs.append(k)
 							if ids[k]>=0 and dug[ids[k]]!=0:wound=true
-					if ins.is_empty() or outs.is_empty():continue
+					if ins.is_empty() or outs.is_empty() or not wound:continue
 					var a:=Vector3.ZERO;var b:=Vector3.ZERO
 					for k in ins:a+=p[k]
 					for k in outs:b+=p[k]
@@ -49,3 +49,61 @@ static func build(state:Dictionary,voxel:float,skin_color:Color)->ArrayMesh:
 						var q2:Vector3=(p[ins[1]]+p[outs[1]])*0.5;var q3:Vector3=(p[ins[1]]+p[outs[0]])*0.5
 						_triangle(surf,q0,q1,q2,outward,color);_triangle(surf,q0,q2,q3,outward,color)
 	return surf.commit()
+
+# Reject triangles far from any removed cell before subdividing. This also
+# handles coarse box meshes without replacing the complete box surface.
+static func _near_damage(state:Dictionary,voxel:float,a:Vector3,b:Vector3,c:Vector3)->bool:
+	var lo:Vector3=state.lo;var n:Vector3i=state.n;var dug:PackedByteArray=state.dug
+	var low:=Vector3i(((a.min(b).min(c)-lo)/voxel-Vector3.ONE*1.6).floor())
+	var high:=Vector3i(((a.max(b).max(c)-lo)/voxel+Vector3.ONE*1.6).floor())
+	for z in range(maxi(0,low.z),mini(n.z-1,high.z)+1):
+		for y in range(maxi(0,low.y),mini(n.y-1,high.y)+1):
+			for x in range(maxi(0,low.x),mini(n.x-1,high.x)+1):
+				if dug[x+n.x*(y+n.y*z)]!=0:return true
+	return false
+static func _removed(state:Dictionary,voxel:float,p:Vector3,normal:Vector3)->bool:
+	for inset in [0.0,0.45,0.95]:
+		var k:int=_cell(Vector3i(((p-normal*voxel*inset-Vector3(state.lo))/voxel).floor()),state.n)
+		if k>=0 and state.dug[k]!=0:return true
+	return false
+# Vertex records store position, original/interpolated normal, and UV.
+static func _mid(a:Array,b:Array)->Array:
+	return [(Vector3(a[0])+Vector3(b[0]))*0.5,(Vector3(a[1])+Vector3(b[1])).normalized(),(Vector2(a[2])+Vector2(b[2]))*0.5]
+static func _skin_triangle(surf:SurfaceTool,state:Dictionary,voxel:float,a:Array,b:Array,c:Array,depth:int)->void:
+	var p:Vector3=a[0];var q:Vector3=b[0];var r:Vector3=c[0]
+	if _near_damage(state,voxel,p,q,r):
+		var longest:float=maxf(p.distance_squared_to(q),maxf(q.distance_squared_to(r),r.distance_squared_to(p)))
+		if depth<8 and longest>voxel*voxel*0.45:
+			var ab:Array=_mid(a,b);var bc:Array=_mid(b,c);var ca:Array=_mid(c,a)
+			_skin_triangle(surf,state,voxel,a,ab,ca,depth+1)
+			_skin_triangle(surf,state,voxel,ab,b,bc,depth+1)
+			_skin_triangle(surf,state,voxel,ca,bc,c,depth+1)
+			_skin_triangle(surf,state,voxel,ab,bc,ca,depth+1)
+			return
+		var normal:Vector3=(Vector3(a[1])+Vector3(b[1])+Vector3(c[1])).normalized()
+		if _removed(state,voxel,(p+q+r)/3.0,normal):return
+	for vertex in [a,b,c]:
+		surf.set_normal(vertex[1]);surf.set_uv(vertex[2]);surf.add_vertex(vertex[0])
+static func cut_skin(state:Dictionary,voxel:float)->ArrayMesh:
+	var original:Mesh=state.original
+	var result:=ArrayMesh.new()
+	for surface in range(original.get_surface_count()):
+		var arrays:Array=original.surface_get_arrays(surface)
+		var vertices:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+		var normals:PackedVector3Array=arrays[Mesh.ARRAY_NORMAL] if arrays[Mesh.ARRAY_NORMAL]!=null else PackedVector3Array()
+		var uv:PackedVector2Array=arrays[Mesh.ARRAY_TEX_UV] if arrays[Mesh.ARRAY_TEX_UV]!=null else PackedVector2Array()
+		var indices:PackedInt32Array=arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX]!=null else PackedInt32Array()
+		if indices.is_empty():
+			for i in range(vertices.size()):indices.append(i)
+		var surf:=SurfaceTool.new();surf.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in range(0,indices.size()-2,3):
+			var face:Array=[]
+			var normal:Vector3=(vertices[indices[i+2]]-vertices[indices[i]]).cross(vertices[indices[i+1]]-vertices[indices[i]]).normalized()
+			for k in [indices[i],indices[i+1],indices[i+2]]:
+				face.append([vertices[k],normals[k] if normals.size()==vertices.size() else normal,uv[k] if uv.size()==vertices.size() else Vector2.ZERO])
+			_skin_triangle(surf,state,voxel,face[0],face[1],face[2],0)
+		var built:ArrayMesh=surf.commit()
+		if built!=null and built.get_surface_count()>0:
+			result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,built.surface_get_arrays(0))
+			result.surface_set_material(result.get_surface_count()-1,original.surface_get_material(surface))
+	return result

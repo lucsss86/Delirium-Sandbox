@@ -114,11 +114,12 @@ func hit(node:MeshInstance3D,part:Dictionary,at:Vector3,direction:Vector3,scale:
 	if not changed:return {}
 	s["alive"]=alive;s["dug"]=dug
 	if low_poly:
-		# Reconstruct the actual remaining voxel volume as triangular geometry.
-		# The persistent alive/dug arrays and damage modes stay unchanged.
+		# Keep the authored skin, removing only triangles where persistent damage
+		# intersects it. Triangulate the exposed cavity, not the whole limb.
+		var remesh=preload("res://scripts/poly_voxel_surface.gd")
 		var skin_color:Color=node.material_override.albedo_color if node.material_override is StandardMaterial3D else Color.WHITE
-		var surface:ArrayMesh=preload("res://scripts/poly_voxel_surface.gd").build(s,VOX,skin_color)
-		node.mesh=ArrayMesh.new();s["wound"].mesh=surface
+		node.mesh=remesh.cut_skin(s,VOX)
+		s["wound"].mesh=remesh.build(s,VOX,skin_color)
 		return {"exit":node.to_global(exit_local)} if has_exit and mode=="pierce" else {}
 	# The original retains undamaged smooth skin and removes triangles beside dug cells.
 	if not s["boxed"]:
