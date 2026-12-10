@@ -728,6 +728,9 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 		visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		root.add_child(visual)
 		nodes.append(visual)
+	for part_index in range(nodes.size()):
+		nodes[part_index].set_meta("flow_index",part_index)
+		nodes[part_index].set_meta("flow_part",actor_rig[part_index])
 	agents[id] = {"root":root,"nodes":nodes,"face":face.create(root) if face != null else [],"health":200.0,"body":body,"team":team,"rig":actor_rig,"custom":custom.duplicate()}
 	agents[id]["character_model"]=model
 	if model=="Fred":fred_skin.apply(id)
@@ -4896,19 +4899,22 @@ func _test_brain_action(action:String)->void:
 	else:sandbox.brain.gesture(selected,action,nearest,true)
 
 func _separation_marks(id:int,added:int,all_cut:int)->void:
-	if not blood_enabled or not voxel_enabled or not agents.has(id):return
+	if not agents.has(id):return
 	var actor:Dictionary=agents[id];var parts:Array=actor.get("rig",rig);var nodes:Array=actor["nodes"]
 	for i in range(1,parts.size()):
 		if (added & (1<<i))==0:continue
 		var parent:int=int(parts[i]["parent"])
 		if parent<0 or (all_cut & (1<<parent))!=0:continue
+		nodes[i].set_meta("flow_cut",true)
+		if not blood_enabled:continue
 		for k in [i,parent]:
 			var node:MeshInstance3D=nodes[k];var d:Dictionary=parts[k];var anchor:Array=parts[i]["anchor"] if k==i else parts[i]["anchor_parent"]
 			var local:=Vector3(float(anchor[0]),float(anchor[1]),float(anchor[2]));var outward:Vector3=local.normalized()
 			if outward.length_squared()<0.1:outward=Vector3.UP
 			var extent:float=float(d["radius"])+float(d["half"])*absf(outward.y)
 			var point:Vector3=node.to_global(outward*(extent+0.025));var direction:Vector3=-(node.global_basis*outward).normalized()
-			voxel_damage.hit(node,d,point,direction,2.0)
+			if voxel_enabled and voxel_damage!=null:voxel_damage.hit(node,d,point,direction,2.0)
+			if impact_fx!=null and impact_fx.poly:impact_fx.track_wound(node,point,direction*-1.0,d,2.8)
 
 func _player_special(action:String)->void:
 	if session_mode==5 and action=="Box guard" and offboard_sandbox!=null:

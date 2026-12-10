@@ -1,8 +1,9 @@
 extends RefCounted
-## Bounded local-space surface ribbons. Only active flows are updated, at 15 Hz.
+## Persistent local-space stains; batched by body part. Active routes follow
+## gravity through connected rig parts; old paint remains attached to the mesh.
 const STEP=1.0/15.0
-const MAX_FLOWS=18
-const MAX_MARKS=36
+const MAX_FLOWS=40
+const MAX_SEGMENTS=384
 var flows:Array[Dictionary]=[]
 var marks:Array[Dictionary]=[]
 var clock:float=0.0
@@ -20,74 +21,95 @@ func _project(part:Dictionary,p:Vector3)->Array:
 	var axis_point:=Vector3(0,clampf(p.y,-h,h),0);var normal:Vector3=(p-axis_point).normalized()
 	if normal.length_squared()<0.1:normal=Vector3.FORWARD
 	return [axis_point+normal*r,normal]
-func _start_mark(node:Node3D,p:Vector3,n:Vector3)->Dictionary:
-	while marks.size()>=MAX_MARKS:
-		var old:Dictionary=marks.pop_front();var mesh:Variant=old.mesh.get_ref()
-		if is_instance_valid(mesh):mesh.queue_free()
+
+func _mark_for(node:Node3D)->Dictionary:
+	for m in marks:
+		if m.node.get_ref()==node:return m
 	var mesh:=MeshInstance3D.new();mesh.name="SurfaceFlow";mesh.material_override=material;mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;node.add_child(mesh)
-	var m:Dictionary={"mesh":weakref(mesh),"node":weakref(node),"points":[p+n*0.0015],"normals":[n],"age":0.0};marks.append(m);return m
-func start(node:Node3D,part:Dictionary,world:Vector3,speed:float=0.14)->void:
+	var mark:Dictionary={"node":weakref(node),"mesh":weakref(mesh),"segments":[],"cells":{},"dirty":false};marks.append(mark);return mark
+func _paint(node:Node3D,p:Vector3,n:Vector3,q:Vector3,m:Vector3)->void:
+	if p.distance_squared_to(q)<0.000001:return
+	var mark:Dictionary=_mark_for(node)
+	var key:=Vector3i(((p+q)*0.5/0.009).floor())
+	if mark.cells.has(key) or mark.segments.size()>=MAX_SEGMENTS:return
+	mark.cells[key]=true;mark.segments.append([p+n*0.002,q+m*0.002,n,m]);mark.dirty=true
+func _flush(mark:Dictionary)->void:
+	var mesh:Variant=mark.mesh.get_ref()
+	if not is_instance_valid(mesh) or not mark.dirty:return
+	var surf:=SurfaceTool.new();surf.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for row in mark.segments:
+		var p:Vector3=row[0];var q:Vector3=row[1];var n:Vector3=row[2];var m:Vector3=row[3]
+		var tangent:Vector3=(q-p).normalized()
+		var a:Vector3=tangent.cross(n).normalized()*0.007
+		var b:Vector3=tangent.cross(m).normalized()*0.006
+		for v in [[p-a,n],[p+a,n],[q+b,m],[p-a,n],[q+b,m],[q-b,m]]:
+			surf.set_normal(v[1]);surf.add_vertex(v[0])
+	mesh.mesh=surf.commit();mark.dirty=false
+func start(node:Node3D,part:Dictionary,world:Vector3,speed:float=0.28)->void:
 	if part.is_empty() or not part.has("radius") or not is_instance_valid(node):return
 	var surface:Array=_project(part,node.to_local(world));var p:Vector3=surface[0];var n:Vector3=surface[1]
+	# Each route retains its own source. A new parcel can follow a new gravity
+	# path as the body moves, without clearing the earlier local-space paint.
 	for f in flows:
-		if f.node.get_ref()==node and Vector3(f.origin).distance_to(p)<0.025:
-			f.speed=clampf(speed,0.14,0.48);return
+		if f.source.get_ref()==node and Vector3(f.origin).distance_to(p)<0.025 and float(f.age)<0.28:return
 	if flows.size()>=MAX_FLOWS:return
-	flows.append({"node":weakref(node),"part":part,"p":p,"normal":n,"origin":p,"age":0.0,"mark":_start_mark(node,p,n),"volume":0.25,"speed":clampf(speed,0.14,0.48)})
-func _ribbon(mark:Dictionary)->void:
-	var mesh:Variant=mark.mesh.get_ref()
-	if not is_instance_valid(mesh):return
-	var points:Array=mark.points;var normals:Array=mark.normals
-	if points.size()<2:return
-	var surf:=SurfaceTool.new();surf.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var left:Array[Vector3]=[];var right:Array[Vector3]=[]
-	for i in range(points.size()):
-		var p:Vector3=points[i];var n:Vector3=normals[i];var tangent:Vector3=Vector3(points[mini(i+1,points.size()-1)])-Vector3(points[maxi(0,i-1)])
-		var side:Vector3=tangent.cross(n).normalized()*lerpf(0.007,0.0025,float(i)/float(maxi(1,points.size()-1)))
-		left.append(p-side);right.append(p+side)
-	for i in range(points.size()-1):
-		for row in [[left[i],normals[i]],[right[i],normals[i]],[right[i+1],normals[i+1]],[left[i],normals[i]],[right[i+1],normals[i+1]],[left[i+1],normals[i+1]]]:
-			surf.set_normal(row[1]);surf.add_vertex(row[0])
-	mesh.mesh=surf.commit()
+	flows.append({"node":weakref(node),"source":weakref(node),"part":part,"p":p,"normal":n,"origin":p,"age":0.0,"speed":clampf(speed,0.28,0.90),"visited":[node.get_instance_id()],"hops":0})
+func _transfer(f:Dictionary,node:Node3D,p:Vector3)->bool:
+	if not node.has_meta("flow_index") or not is_instance_valid(node.get_parent()) or int(f.hops)>=8:return false
+	var idx:int=int(node.get_meta("flow_index"))
+	var parent_idx:int=int(f.part.get("parent",-1))
+	var origin:Vector3=node.to_global(p)
+	var best:float=INF;var chosen:Node3D=null;var landing:Array=[]
+	for other in node.get_parent().get_children():
+		if not other is MeshInstance3D or other==node or not other.has_meta("flow_index") or f.visited.has(other.get_instance_id()):continue
+		var info:Dictionary=other.get_meta("flow_part",{})
+		if info.is_empty():continue
+		var j:int=int(other.get_meta("flow_index"))
+		if j!=parent_idx and int(info.get("parent",-1))!=idx:continue
+		if (j==parent_idx and bool(node.get_meta("flow_cut",false))) or (int(info.get("parent",-1))==idx and bool(other.get_meta("flow_cut",false))):continue
+		for step in [0.012,0.030,0.055,0.085]:
+			var probe:Vector3=origin+Vector3.DOWN*step
+			var projected:Array=_project(info,other.to_local(probe))
+			var world:Vector3=other.to_global(projected[0])
+			var distance:float=world.distance_to(probe)
+			if distance>0.035 or world.y>origin.y+0.003 or world.distance_to(origin)>0.115:continue
+			var score:float=distance+step*0.3
+			if score<best:best=score;chosen=other;landing=projected
+	if not is_instance_valid(chosen):return false
+	f.node=weakref(chosen);f.part=chosen.get_meta("flow_part");f.p=landing[0];f.normal=landing[1];f.hops=int(f.hops)+1;f.visited.append(chosen.get_instance_id())
+	return true
 func tick(dt:float,emit:Callable,enabled:bool)->void:
-	if not enabled:clear();return
+	if not enabled:return
 	clock+=dt
 	if clock<STEP:return
 	var elapsed:float=minf(clock,0.15);clock=0.0
 	for i in range(marks.size()-1,-1,-1):
-		var m:Dictionary=marks[i];m.age=float(m.age)+elapsed;var mesh:Variant=m.mesh.get_ref()
-		if not is_instance_valid(mesh) or m.age>180.0:
-			if is_instance_valid(mesh):mesh.queue_free()
-			marks.remove_at(i)
+		if not is_instance_valid(marks[i].node.get_ref()) or not is_instance_valid(marks[i].mesh.get_ref()):marks.remove_at(i)
 	for i in range(flows.size()-1,-1,-1):
 		var f:Dictionary=flows[i];var node:Variant=f.node.get_ref()
 		f.age=float(f.age)+elapsed
-		if not is_instance_valid(node):flows.remove_at(i);continue
-		if f.age>7.0:
-			emit.call(node.to_global(Vector3(f.p)+Vector3(f.normal)*0.005),Vector3.DOWN,1);flows.remove_at(i);continue
-		var down:Vector3=node.global_basis.inverse()*Vector3.DOWN;var n:Vector3=f.normal
-		var speed:float=float(f.get("speed",0.14))
-		var tangent:Vector3=down.slide(n);var p:Vector3=f.p
-		if tangent.length()<0.20 and down.dot(n)>0.75:
-			# At a lower exposed tip the liquid detaches from the moving part.
-			emit.call(node.to_global(p+n*0.005),Vector3.DOWN,1,lerpf(0.20,0.85,clampf((speed-0.14)/0.34,0.0,1.0)),0.06);flows.remove_at(i);continue
+		if not is_instance_valid(node) or not is_instance_valid(f.source.get_ref()):flows.remove_at(i);continue
+		var down:Vector3=node.global_basis.inverse()*Vector3.DOWN;var n:Vector3=f.normal;var p:Vector3=f.p
+		var speed:float=float(f.speed)
+		var tangent:Vector3=down.slide(n)
+		if (down.dot(n)>0.32 or tangent.length()<0.4) and _transfer(f,node,p):continue
+		if (tangent.length()<0.20 and down.dot(n)>0.65) or float(f.age)>5.0:
+			emit.call(node.to_global(p+n*0.005),Vector3.DOWN,1,lerpf(0.36,1.05,clampf((speed-0.28)/0.54,0.0,1.0)),0.10);flows.remove_at(i);continue
 		var next:Array=_project(f.part,p+tangent*elapsed*speed)
 		var q:Vector3=next[0];var normal:Vector3=next[1]
 		if q.distance_to(p)<0.001:
-			if f.age>lerpf(2.2,0.55,clampf((speed-0.14)/0.34,0.0,1.0)):
-				emit.call(node.to_global(p+n*0.005),Vector3.DOWN,1);flows.remove_at(i)
+			if float(f.age)>0.42:
+				if _transfer(f,node,p):continue
+				emit.call(node.to_global(p+n*0.005),Vector3.DOWN,1,0.45,0.09);flows.remove_at(i)
 			continue
-		f.p=q;f.normal=normal
-		var m:Dictionary=f.mark
-		if not is_instance_valid(m.mesh.get_ref()):flows.remove_at(i);continue
-		if m.points.size()>=18:
-			f.mark=_start_mark(node,p,n);m=f.mark
-		m.points.append(q+normal*0.0015);m.normals.append(normal);_ribbon(m)
-		if f.age>lerpf(3.0,0.65,clampf((speed-0.14)/0.34,0.0,1.0)) and down.dot(normal)>0.40:
-			emit.call(node.to_global(q+normal*0.005),Vector3.DOWN,1,lerpf(0.20,0.85,clampf((speed-0.14)/0.34,0.0,1.0)),0.06);flows.remove_at(i)
+		_paint(node,p,n,q,normal);f.p=q;f.normal=normal
+		if down.dot(normal)>0.38 and _transfer(f,node,q):continue
+		if down.dot(normal)>0.62 and float(f.age)>0.28:
+			emit.call(node.to_global(q+normal*0.005),Vector3.DOWN,1,lerpf(0.36,1.05,clampf((speed-0.28)/0.54,0.0,1.0)),0.10);flows.remove_at(i)
+	for m in marks:_flush(m)
 func clear_part(node:Node3D)->void:
 	for i in range(flows.size()-1,-1,-1):
-		if flows[i].node.get_ref()==node:flows.remove_at(i)
+		if flows[i].node.get_ref()==node or flows[i].source.get_ref()==node:flows.remove_at(i)
 	for i in range(marks.size()-1,-1,-1):
 		if marks[i].node.get_ref()==node:
 			var mesh:Variant=marks[i].mesh.get_ref()

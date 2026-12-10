@@ -12,6 +12,7 @@ func _init()->void:
 	wound_mat=StandardMaterial3D.new()
 	wound_mat.vertex_color_use_as_albedo=true
 	wound_mat.roughness=0.85
+	wound_mat.transparency=BaseMaterial3D.TRANSPARENCY_DISABLED
 	wound_mat.cull_mode=BaseMaterial3D.CULL_DISABLED
 func _index(s:Dictionary,p:Vector3)->int:
 	var c:=Vector3i(((p-Vector3(s["lo"]))/VOX).floor())
@@ -117,9 +118,9 @@ func hit(node:MeshInstance3D,part:Dictionary,at:Vector3,direction:Vector3,scale:
 		# Keep the authored skin, removing only triangles where persistent damage
 		# intersects it. Triangulate the exposed cavity, not the whole limb.
 		var remesh=preload("res://scripts/poly_voxel_surface.gd")
-		var skin_color:Color=node.material_override.albedo_color if node.material_override is StandardMaterial3D else Color.WHITE
-		node.mesh=remesh.cut_skin(s,VOX)
-		s["wound"].mesh=remesh.build(s,VOX,skin_color)
+		var backing:=ArrayMesh.new()
+		node.mesh=remesh.cut_skin(s,VOX,backing)
+		s["wound"].mesh=backing
 		return {"exit":node.to_global(exit_local)} if has_exit and mode=="pierce" else {}
 	# The original retains undamaged smooth skin and removes triangles beside dug cells.
 	if not s["boxed"]:
