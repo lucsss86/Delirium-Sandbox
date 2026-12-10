@@ -1,4 +1,4 @@
-name: Export recessed wound and restrained flow update
+name: Export corrected recessed wound update
 on:
   push:
     branches: [main]

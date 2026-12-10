@@ -65,7 +65,7 @@ func start(node:Node3D,part:Dictionary,world:Vector3,speed:float=0.20)->void:
 	var surface:Array=_project(part,node.to_local(world));var p:Vector3=surface[0];var n:Vector3=surface[1]
 	# One route per wound at a time; movement interrupts it before a new route starts.
 	for f in flows:
-		if f.source.get_ref()==node and Vector3(f.origin).distance_to(p)<0.025 return
+		if f.source.get_ref()==node and Vector3(f.origin).distance_to(p)<0.025:return
 	if flows.size()>=MAX_FLOWS:return
 	flows.append({"node":weakref(node),"source":weakref(node),"part":part,"p":p,"normal":n,"origin":p,"age":0.0,"speed":clampf(speed,0.20,0.48),"pose":node.global_transform,"visited":[node.get_instance_id()],"hops":0})
 # JSON rigs use null for the root parent; get(key, default) does not replace null.
