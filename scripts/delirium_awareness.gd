@@ -886,6 +886,7 @@ func tick(dt:float)->void:
 		clock=0.0
 		if awareness and host.auto_hazard:_scan_sources()
 	for id in host.agents:
+		if host.offboard_sandbox!=null and host.offboard_sandbox.holds_physical_pose(id):continue
 		if host._skate_owns(id) or (host.sandbox!=null and host.sandbox.brain.fatal_motion.has(id)):continue
 		if host.taxi_holds.has(id) or host.gta_task_holds.has(id) or (host.fire_system!=null and host.fire_system.active(id)):
 			if states.has(id):

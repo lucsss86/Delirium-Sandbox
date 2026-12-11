@@ -92,6 +92,9 @@ func toggle_flight()->void:
 		flying=true;flight_velocity=core.velocity;flight_pose_age=0.0;flight_enter_pose=previous_pose.duplicate();clear_stance();gesture="";emotes.reset();host._set_status("Creative flight")
 func set_pose_held(on:bool)->void:
 	pose_held=on
+	if not on and pose_applied:_release_held_pose(physical_actor if physical_actor>=0 else actor)
+func holds_physical_pose(id:int)->bool:
+	return pose_applied and physical_actor==id
 func select_pose(kind:String)->void:
 	_release_held_pose(physical_actor if physical_actor>=0 else actor);held_pose_name=kind;pose_reference.clear()
 	host._set_status("Hold pose: "+kind)
@@ -179,7 +182,8 @@ func _hold_physical_pose(id:int)->void:
 		_release_held_pose(id);return
 	var rt=host.runtime
 	var f:PackedFloat32Array=rt.part_frames(id)
-	if f.size()!=147:return
+	if f.size()!=147:
+		_release_held_pose(id);return
 	if pose_reference.is_empty():
 		# Author relative joint orientations from an upright reference, not world-space pins.
 		var old_feet:Vector3=feet;var old_yaw:float=core.yaw
@@ -204,6 +208,13 @@ func _hold_physical_pose(id:int)->void:
 				p=subtree(p,leg,Quaternion(Vector3.RIGHT,-0.28),r)
 				p=subtree(p,leg+1,Quaternion(Vector3.RIGHT,0.75),r)
 		pose_reference=p
+	if not pose_applied:
+		# Explicit player muscle authority: clear competing follow targets once.
+		if host.awareness_controller!=null:host.awareness_controller.interrupt(id)
+		host._release_native_authority(id);host._clear_native_follow(id)
+		if host.recovery.active(id):host.recovery.cancel(id)
+		rt.animated(id,0);rt.native_hazard(id,0,0);rt.network_enable(id,0)
+		rt.follow_mask(id,PackedFloat32Array(),0.0,0.0,0.0)
 	var out:PackedFloat32Array=f.duplicate();var rig:Array=host.agents[id].rig
 	for k in range(1,21):
 		var parent:int=int(rig[k].parent)
@@ -508,7 +519,7 @@ func owns(id:int)->bool:
 func leave()->void:
 	_end_shot_control();_leave_special(actor)
 	if host.mechanisms!=null:host.mechanisms.advanced.leave_seat()
-	_release_held_pose(actor)
+	_release_held_pose(physical_actor if physical_actor>=0 else actor)
 	flying=false;pose_held=false
 	if owns(actor):host.recovery.cancel(actor)
 	if host.sandbox!=null:
@@ -1113,9 +1124,9 @@ func tick(move:Vector2,dt:float)->void:
 		leave();actor=id;physical_requested=requested
 	if id<0 or not host.agents.has(id) or not ready():return
 	if host.free_move or host.taxi_drive:
-		_end_shot_control();host.mechanisms.advanced.leave_seat();_leave_special(id);interrupt(id);return
+		set_pose_held(false);_end_shot_control();host.mechanisms.advanced.leave_seat();_leave_special(id);interrupt(id);return
 	if host.recovery.shot_locked(id):
-		interrupt(id);_release_held_pose(id);physical_requested=-1
+		interrupt(id);set_pose_held(false);physical_requested=-1
 		_shot_control(id,move,dt);return
 	if reaction_actor>=0:_end_shot_control()
 	if physical_requested>=0:
