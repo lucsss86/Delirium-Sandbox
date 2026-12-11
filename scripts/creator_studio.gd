@@ -458,6 +458,7 @@ func _start_test()->void:
 		_build_pose()
 		test_bound=Binding.configure(pose_skeleton,model,ref,test_runtime.body_dimensions(test_id),test_runtime.part_frames(test_id))
 		if test_bound.is_empty():_stop_test();_text("Physical skin binding failed");return
+		test_idle_bind=Author.bind_body_idle(test_runtime,test_id);test_idle_time=0.0
 		_text("Native physical binding running: "+test_preset);return
 	if not test_runtime.has_method("spawn_fitted"):_text("Update native bridge for fitted rigs");test_runtime=null;return
 	var joints:=Mods.native_joints(draft)
@@ -482,16 +483,18 @@ func _stop_test()->void:
 	if is_instance_valid(grid_node) and not data.is_empty():grid_node.position.y=data.bounds.position.y if kind=="object" else 0.0
 func _physics_process(_dt:float)->void:
 	if test_runtime==null or test_id<0 or not is_instance_valid(pose_skeleton):return
-	if not test_bound.is_empty():
-		test_runtime.step();Binding.drive(pose_skeleton,test_runtime.part_frames(test_id),test_bound);return
 	test_idle_time+=_dt
 	var idle:Dictionary=draft.get("idle",{})
 	if not idle.is_empty():
 		if test_runtime.is_balancing(test_id) and not test_runtime.is_fallen(test_id) and test_runtime.velocity(test_id).length()<0.35 and (test_runtime.contact(test_id,3) or test_runtime.contact(test_id,6)):
-			test_idle_owned=Author.follow_idle(test_runtime,test_id,draft.bones,idle,test_idle_bind,test_idle_time)
+			var accepted:bool=Author.follow_idle(test_runtime,test_id,draft.bones,idle,test_idle_bind,test_idle_time)
+			if not accepted and test_idle_owned:Author.stop_idle(test_runtime,test_id)
+			test_idle_owned=accepted
 		elif test_idle_owned:
-			test_runtime.stable_pose(test_id,PackedFloat32Array(),0.0,0.0,0.0);test_idle_owned=false
-	test_runtime.step();Mods.apply_native_pose(test_runtime,test_id,pose_skeleton,draft.bones)
+			Author.stop_idle(test_runtime,test_id);test_idle_owned=false
+	test_runtime.step()
+	if not test_bound.is_empty():Binding.drive(pose_skeleton,test_runtime.part_frames(test_id),test_bound)
+	else:Mods.apply_native_pose(test_runtime,test_id,pose_skeleton,draft.bones)
 func close()->void:
 	_stop_test();host.running=saved_running;host.creator_studio=null;Input.mouse_mode=saved_mouse
 	if host.catalog!=null:host.catalog._category("Models" if kind=="character" else "Objects")
@@ -598,7 +601,9 @@ func _idle_tools()->void:
 	_button(details,"Load pose A",_load_idle.bind("a"));_button(details,"Load pose B",_load_idle.bind("b"))
 	_button(details,"Remove loop pose B",_remove_idle_b);_button(details,"Remove custom idle",_remove_idle)
 	var idle:Dictionary=draft.get("idle",{})
-	_number("Upper muscle follow",float(idle.get("strength",0.65)),0,1,_idle_property.bind("strength"))
+	_number("Pose influence",float(idle.get("strength",0.65)),0,1,_idle_property.bind("strength"))
+	_number("Muscle tone (soft to firm)",float(idle.get("tone",0.30)),0,1,_idle_property.bind("tone"))
+	_number("Idle damping ratio",float(idle.get("damping",0.72)),0.4,1.3,_idle_property.bind("damping"))
 	_number("Leg follow (max .25)",float(idle.get("legs",0)),0,0.25,_idle_property.bind("legs"))
 	_number("Loop seconds",float(idle.get("duration",3.0)),0.25,20,_idle_property.bind("duration"))
 	_button(details,"Reset pose",_reset_pose);_button(details,"Undo",_undo);_button(details,"Test idle in Euphoria",_test_idle)
@@ -608,7 +613,7 @@ func _pose_rotations()->Array:
 func _set_twist(value:float)->void:
 	_record();pose_rotation_override.clear();pose_twists[selected]=deg_to_rad(value);_update_pose()
 func _ensure_idle()->Dictionary:
-	if not draft.has("idle") or draft.idle.is_empty():draft.idle={"a":_pose_rotations(),"strength":0.65,"legs":0.0,"duration":3.0}
+	if not draft.has("idle") or draft.idle.is_empty():draft.idle={"a":_pose_rotations(),"strength":0.65,"tone":0.30,"damping":0.72,"legs":0.0,"duration":3.0}
 	return draft.idle
 func _idle_property(value:float,key:String)->void:_ensure_idle()[key]=value
 func _save_idle(key:String)->void:

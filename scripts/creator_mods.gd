@@ -284,8 +284,8 @@ func attach_character(host,id:int,key:String,binding_ref:Dictionary={})->bool:
 		var state:=Binding.configure(skeleton,mi,binding_ref,host.runtime.body_dimensions(id),frames)
 		if state.is_empty():return false
 		a["physical_binding_state"]=state
-	elif a.get("native_fitted",false) and not d.get("idle",{}).is_empty():
-		a["custom_idle"]=d.idle.duplicate(true);a["custom_idle_bind"]=Author.bind_idle(host.runtime,id,d.bones);a["custom_idle_owned"]=false
+	if not d.get("idle",{}).is_empty():
+		a["custom_idle"]=d.idle.duplicate(true);a["custom_idle_bind"]=Author.bind_body_idle(host.runtime,id) if Binding.enabled(d) else Author.bind_idle(host.runtime,id,d.bones);a["custom_idle_owned"]=false
 	return true
 func fit_actor_definition(a:Dictionary,runtime,id:int,reference:Array)->void:
 	# Store actual fitted rest frames for procedural recovery. Keep native joint ownership intact.

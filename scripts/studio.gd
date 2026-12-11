@@ -1352,10 +1352,12 @@ func _sync_native_network()->void:
 			var desired:Vector3=native_move_inputs.get(id,Vector3.ZERO)
 			var eligible:bool=not foreign and not fighter_animation and not physical_role and runtime.is_balancing(id) and not runtime.is_fallen(id) and desired.length()<0.10 and runtime.velocity(id).length()<0.35 and recovery.feet_supported(id) and not recovery.has_cuts(id) and (not runtime.task_running(id) or runtime.is_balancing(id))
 			if eligible:
-				a["custom_idle_owned"]=creator_mods.Author.follow_idle(runtime,id,a.custom_rig_bones,a.custom_idle,a.custom_idle_bind,sim_elapsed+float(id)*0.73)
+				var accepted:bool=creator_mods.Author.follow_idle(runtime,id,a.custom_rig_bones,a.custom_idle,a.custom_idle_bind,sim_elapsed+float(id)*0.73)
+				if not accepted and a.get("custom_idle_owned",false):creator_mods.Author.stop_idle(runtime,id)
+				a["custom_idle_owned"]=accepted
 			elif a.get("custom_idle_owned",false):
 				# Do not clear a new foreign owner's pose. The native short timeout handles handoff.
-				if not foreign and not fighter_animation and not physical_role:runtime.stable_pose(id,PackedFloat32Array(),0.0,0.0,0.0)
+				if not foreign and not fighter_animation and not physical_role:creator_mods.Author.stop_idle(runtime,id)
 				a["custom_idle_owned"]=false
 		# Idle supplies a low-priority native muscle target, not a kinematic pose.
 		# Skip foreign animation owners; the native hazard controller can preempt
