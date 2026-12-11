@@ -1,0 +1,55 @@
+name: Stage verified native rig bridges
+on:
+  push:
+    branches: [native-rig-arm32]
+    paths: ['.github/workflows/stage-native-rig.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify successful bridge job and matching source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/48783593110/jobs --jq '.jobs[] | select(.name=="existing-bridges") | .conclusion' | grep -Fx success
+          git fetch --depth=1 origin 4158320e45c09507beaba59afbb05d8fb5e9010d
+          git diff --exit-code FETCH_HEAD HEAD -- bridge/
+      - uses: actions/download-artifact@v4
+        with:
+          name: Native-rig-ARM64-Linux-Windows-bridges
+          run-id: 48783593110
+          github-token: ${{ github.token }}
+          path: /tmp/native-rig
+      - name: Install verified platform binaries
+        run: |
+          set -euo pipefail
+          find /tmp/native-rig -type f
+          for platform in android linux windows; do
+            case "$platform" in
+              android) src=/tmp/native-rig/libdelirium_studio.so; dst=bin/libdelirium_studio.so;;
+              linux) src=/tmp/native-rig/linux/libdelirium_studio.so; dst=bin/linux/libdelirium_studio.so;;
+              windows) src=/tmp/native-rig/windows/delirium_studio.dll; dst=bin/windows/delirium_studio.dll;;
+            esac
+            test -s "$src"
+            cp "$src" "$dst"
+            file "$dst"
+            if [ "$platform" != windows ]; then
+              readelf -Ws "$dst" | grep 'nm_rig_create'
+              readelf -Ws "$dst" | grep 'nm_rig_pose'
+            else
+              objdump -p "$dst" | grep 'nm_rig_create'
+              objdump -p "$dst" | grep 'nm_rig_pose'
+            fi
+          done
+          sha256sum bin/libdelirium_studio.so bin/linux/libdelirium_studio.so bin/windows/delirium_studio.dll > docs/native-rig-bridge-sha256.txt
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f bin/libdelirium_studio.so bin/linux/libdelirium_studio.so bin/windows/delirium_studio.dll docs/native-rig-bridge-sha256.txt
+          git commit -m 'Bundle verified native rig bridges for ARM64, Linux and Windows'
+          git push origin HEAD:refs/heads/native-rig-arm32
