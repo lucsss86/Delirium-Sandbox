@@ -133,6 +133,25 @@ static func _chain(bones:Array,ids:Array)->float:
 	var sum:float=0
 	for i in range(1,ids.size()):sum+=v(bones[ids[i]]).distance_to(v(bones[ids[i-1]]))
 	return sum
+static func native_joints(d:Dictionary)->PackedFloat32Array:
+	var out:=PackedFloat32Array()
+	for b in d.bones:
+		var p:=v(b);out.append_array(PackedFloat32Array([p.x,-p.z,p.y]))
+	return out
+static func apply_native_pose(runtime,id:int,skeleton:Skeleton3D,bones:Array)->bool:
+	var f:PackedFloat32Array=runtime.rig_pose(id)
+	if f.size()!=87:return false
+	var positions:Array[Vector3]=[];var rotations:Array[Quaternion]=[]
+	for i in range(21):
+		var j:int=i*4;var q:=Quaternion(f[j],f[j+1],f[j+2],f[j+3]).normalized()
+		var parent:int=PARENTS[i]
+		if parent<0:
+			positions.append(Vector3(f[84],f[86],-f[85]));rotations.append((ZUP*q).normalized())
+		else:
+			positions.append(positions[parent]+rotations[parent]*(v(bones[i])-v(bones[parent])))
+			rotations.append((rotations[parent]*q).normalized())
+		skeleton.set_bone_pose_position(i,positions[i]);skeleton.set_bone_pose_rotation(i,rotations[i])
+	return true
 static func physical_sizes(d:Dictionary,reference:Array)->PackedFloat32Array:
 	# Adapt limb proportions using the native SDK's supported sized-body API. Preserve
 	# its validated joint limits, muscle profiles, and 21-body topology.
@@ -245,11 +264,13 @@ func attach_character(host,id:int,key:String)->bool:
 	# Physics/debug shells remain present for all the existing controllers.
 	for node in a.nodes:node.hide()
 	for eye in a.face:eye.queue_free()
-	a.face=[];a["custom_model_node"]=mi;a["custom_skeleton"]=skeleton;a["custom_bind_rot"]=bind_rot
+	a.face=[];a["custom_model_node"]=mi;a["custom_skeleton"]=skeleton;a["custom_bind_rot"]=bind_rot;a["custom_rig_bones"]=d.bones
 	return true
-func update_character(a:Dictionary)->void:
+func update_character(a:Dictionary,runtime,id:int)->void:
 	if not a.has("custom_skeleton"):return
 	var skeleton:Skeleton3D=a.custom_skeleton;var rotations:Array=a.custom_bind_rot
+	if a.get("native_fitted",false):
+		apply_native_pose(runtime,id,skeleton,a.custom_rig_bones);return
 	for i in range(21):
 		var node:Node3D=a.nodes[i];node.hide()
 		skeleton.set_bone_pose_position(i,node.position);skeleton.set_bone_pose_rotation(i,node.quaternion*rotations[i])
