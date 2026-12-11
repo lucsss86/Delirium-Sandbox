@@ -2,7 +2,6 @@ name: Native fitted rig bridges and separate Android ARMv7
 on:
   push:
     branches: [native-rig-arm32]
-    paths: ['bridge/**','scripts/creator_*.gd','skate_native/**','bin/delirium_studio.gdextension','export_presets.cfg','.github/workflows/native-rig-arm32.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,6 +15,8 @@ jobs:
           bash bridge/build_linux.sh
           bash bridge/build.sh
           python bridge/build_windows.py
+          clang --target=armv7a-linux-androideabi26 -fPIC -O2 -ffreestanding -fno-stack-protector -Wall -Wextra -Werror -c bridge/bridge.c -o /tmp/bridge-armv7.o
+          file /tmp/bridge-armv7.o
           file bin/libdelirium_studio.so bin/linux/libdelirium_studio.so bin/windows/delirium_studio.dll
       - uses: actions/upload-artifact@v4
         with:
@@ -51,6 +52,8 @@ jobs:
           cd ..
           mkdir -p bin/android32
           cp sdk-output/armeabi-v7a/libdelirium_physics.so bin/android32/libdelirium_room.so
+          sudo apt-get update -qq && sudo apt-get install -y patchelf
+          patchelf --set-soname libdelirium_room.so bin/android32/libdelirium_room.so
       - name: Build native 32-bit Skate Session
         run: |
           bash skate_native/build_library.sh sdk-src skate-output armeabi-v7a
@@ -73,4 +76,14 @@ jobs:
         with:
           name: Phoria-Android-ARMv7-native-libraries
           path: bin/android32/*.so
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Phoria-Skate-ARMv7
+          path: bin/android32/libdelirium_skate.so
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Phoria-Bridge-ARMv7
+          path: bin/android32/libdelirium_studio.so
           if-no-files-found: error

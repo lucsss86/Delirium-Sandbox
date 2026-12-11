@@ -30,6 +30,8 @@ func run_test()->void:
 	if id>=0:
 		var f:PackedFloat32Array=runtime.part_frames(id);check(f.size()==147,"native body transforms")
 		check(agents[id].body=="Custom","native body sizing applied")
+		check(agents[id].get("native_fitted",false),"native fitted rig selected")
+		check(runtime.rig_pose(id).size()==87,"native rig returned local rotations and root")
 		check(agents[id].custom_model_node.skin.get_bind_count()==21,"21 skin bindings")
 	open_creator_studio("object");await get_tree().process_frame
 	editor=creator_studio
