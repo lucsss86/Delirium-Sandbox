@@ -1893,12 +1893,17 @@ func _input(event:InputEvent)->void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
 		if gesture_wheel!=null and gesture_wheel.visible:
 			gesture_wheel.close_wheel();get_viewport().set_input_as_handled();return
+		if session_mode==4 and skate!=null and is_instance_valid(skate.touch_hud) and skate.touch_hud.gesture_menu:
+			skate.touch_hud.close_gestures();get_viewport().set_input_as_handled();return
 		if session_mode==4 and skate!=null and is_instance_valid(skate.touch_hud) and skate.touch_hud.editing:
 			skate.touch_hud.cancel_editor();get_viewport().set_input_as_handled();return
 		_open_main_menu();get_viewport().set_input_as_handled();return
 	if is_instance_valid(player_vitals) and is_instance_valid(player_vitals.lan_button) and player_vitals.lan_button.is_visible_in_tree() and (event is InputEventMouseButton or event is InputEventScreenTouch) and player_vitals.lan_button.get_global_rect().has_point(event.position):return
 	if is_instance_valid(player_vitals) and player_vitals.death_active:return
 	if lan!=null and lan.is_client() and not lan.skate_room and lan.client_event(event):get_viewport().set_input_as_handled();return
+	# Release a held pose even if a modal menu intercepts the input.
+	if session_mode==5 and offboard_sandbox!=null and event is InputEventKey and not event.pressed and PCBindings._base(PCBindings.event_code(event))==PCBindings._base(PCBindings.bindings["pose_hold"]):
+		offboard_sandbox.set_pose_held(false)
 	if gesture_wheel != null and gesture_wheel.visible and gesture_wheel.consume(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -2037,6 +2042,7 @@ func _notification(what:int)->void:
 		if animator.recording:animator.cancel_export()
 		if animator.dirty:animator.save()
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+		if offboard_sandbox!=null:offboard_sandbox.set_pose_held(false)
 		if gesture_wheel != null: gesture_wheel.close_wheel()
 		if skate!=null:skate.reset_touch()
 		if catalog!=null:catalog.cancel()
@@ -3692,7 +3698,7 @@ func _hazard_tick(dt:float)->void:
 	if native_live:
 		if due or morpheme.slots.is_empty():
 			var blocked:Dictionary={}
-			for id in agents:blocked[id]=(sandbox!=null and sandbox.brain.fatal_motion.has(id)) or _skate_owns(id) or (injuries!=null and injuries.owns(id)) or (sandbox!=null and (sandbox.brain.actions.has(id) or sandbox.brain.manual_active.has(id) or sandbox.brain.player_aiming.has(id) or sandbox.brain.emotions.owns(id) or sandbox.player_tools.owns(id))) or (fire_system!=null and fire_system.active(id)) or gta_task_holds.has(id) or taxi_holds.has(id) or freefall_actors.has(id) or recovery.frozen.has(id) or recovery.shot_locked(id) or runtime.is_dead(id)
+			for id in agents:blocked[id]=(offboard_sandbox!=null and offboard_sandbox.holds_physical_pose(id)) or (sandbox!=null and sandbox.brain.fatal_motion.has(id)) or _skate_owns(id) or (injuries!=null and injuries.owns(id)) or (sandbox!=null and (sandbox.brain.actions.has(id) or sandbox.brain.manual_active.has(id) or sandbox.brain.player_aiming.has(id) or sandbox.brain.emotions.owns(id) or sandbox.player_tools.owns(id))) or (fire_system!=null and fire_system.active(id)) or gta_task_holds.has(id) or taxi_holds.has(id) or freefall_actors.has(id) or recovery.frozen.has(id) or recovery.shot_locked(id) or runtime.is_dead(id)
 			morpheme.gaze_enabled=morpheme_gaze
 			morpheme.recovery_enabled=native_recovery_assist
 			var ids:Array=agents.keys()
@@ -3701,6 +3707,7 @@ func _hazard_tick(dt:float)->void:
 		morpheme.advance(agents.keys(),morpheme_mode==3 or advisor_ticks%3==0)
 		if morpheme_mode==3:
 			for id in agents:
+				if offboard_sandbox!=null and offboard_sandbox.holds_physical_pose(id):continue
 				if _skate_owns(id) or (injuries!=null and injuries.owns(id)) or (sandbox!=null and sandbox.brain.fatal_motion.has(id)):continue
 				if sandbox!=null and (sandbox.brain.actions.has(id) or sandbox.brain.manual_active.has(id) or sandbox.brain.player_aiming.has(id) or sandbox.brain.emotions.owns(id) or sandbox.player_tools.owns(id)):
 					if _native_owns(id):_release_native_authority(id)
@@ -3722,6 +3729,7 @@ func _hazard_tick(dt:float)->void:
 				else:_release_native_authority(id)
 		if not due:return
 		for id in agents:
+			if offboard_sandbox!=null and offboard_sandbox.holds_physical_pose(id):continue
 			if sandbox!=null and (sandbox.brain.actions.has(id) or sandbox.brain.manual_active.has(id) or sandbox.brain.player_aiming.has(id) or sandbox.brain.emotions.owns(id) or sandbox.player_tools.owns(id)):continue
 			if _native_owns(id):
 				morpheme.sample(id)
@@ -3788,6 +3796,7 @@ func _hazard_tick(dt:float)->void:
 	elif not due:return
 	# Explicit optional old Delirium avoidance; never silently replace Morpheme.
 	for id in agents:
+		if offboard_sandbox!=null and offboard_sandbox.holds_physical_pose(id):continue
 		if (fire_system!=null and fire_system.active(id)) or taxi_holds.has(id) or _native_owns(id) or freefall_actors.has(id) or recovery.frozen.has(id) or recovery.shot_locked(id) or recovery.active(id) or drag_id==id:continue
 		if not auto_hazard or (native_live and float(hazard_cooldowns.get(id,0.0))>Time.get_ticks_msec()/1000.0):continue
 		var center:Vector3=runtime.center(id)
@@ -4695,7 +4704,7 @@ func _delirium_awareness_active()->bool:
 	return awareness_controller!=null and (morpheme_mode==0 or morpheme==null or not morpheme.enabled)
 
 func _awareness_busy(id:int)->bool:
-	return _skate_owns(id) or (fire_system!=null and fire_system.active(id)) or gta_task_holds.has(id) or taxi_holds.has(id) or (_delirium_awareness_active() and awareness_controller.busy(id))
+	return (offboard_sandbox!=null and offboard_sandbox.holds_physical_pose(id)) or _skate_owns(id) or (fire_system!=null and fire_system.active(id)) or gta_task_holds.has(id) or taxi_holds.has(id) or (_delirium_awareness_active() and awareness_controller.busy(id))
 
 func _effective_reaction_flags()->int:
 	# Native extras are independently enabled; enhanced controller uses bounded gaze/protection.

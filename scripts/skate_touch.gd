@@ -42,6 +42,9 @@ func _save_layout()->void:
 	queue_redraw()
 func toggle_gestures()->void:
 	gesture_menu=not gesture_menu;queue_redraw()
+func close_gestures()->void:
+	gesture_menu=false;gesture_mouse="";queue_redraw()
+	if mode!=null:mode.layout()
 func _edit_buttons()->void:
 	menu_regions.clear()
 	var keys:Array=["Save","Reset","Cancel","Board/Foot","Size −","Size +"]
@@ -69,8 +72,12 @@ func editor_input(event:InputEvent)->bool:
 			if event.pressed:
 				var a:String=hit(event.position)
 				if a=="Layout":mode.reset_touch();begin_edit();return true
-				if a=="Gestures":mode.reset_touch();toggle_gestures();return true
-				if a.begins_with("Gesture "):gesture_mouse=a;mode._hold(a,true);queue_redraw();return true
+				if a=="Gestures":
+					if gesture_menu:close_gestures()
+					else:mode.reset_touch();toggle_gestures()
+					return true
+				if a.begins_with("Gesture "):gesture_mouse=a;mode.queue_gesture(a);queue_redraw();return true
+				if gesture_menu:close_gestures();return true
 		return false
 	if event is InputEventKey:
 		if event.pressed and event.keycode==KEY_ESCAPE:cancel_editor()
@@ -132,8 +139,13 @@ func _layout()->void:
 			region_data=[Vector2(v.x*size.x,v.y*size.y).clamp(Vector2.ONE*r,size-Vector2.ONE*r),r];regions[action]=region_data
 	move_center=regions["Move"][0];flick_center=regions["Flick"][0]
 	if gesture_menu and not editing:
-		var c:=Vector2(size.x*0.5,size.y*0.32);var step_g:=button_radius*2.5
-		for pair in [["Gesture Up",Vector2.UP],["Gesture Down",Vector2.DOWN],["Gesture Left",Vector2.LEFT],["Gesture Right",Vector2.RIGHT]]:regions[pair[0]]=[c+pair[1]*step_g,button_radius]
+		# A separate modal layout avoids overlapping the live skating controls.
+		regions.clear()
+		var c:=size*0.5
+		var gr:float=minf(button_radius*1.25,minf(size.x,size.y)/8.0)
+		var step_g:float=gr*2.35
+		regions["Gestures"]=[c,gr]
+		for pair in [["Gesture Up",Vector2.UP],["Gesture Down",Vector2.DOWN],["Gesture Left",Vector2.LEFT],["Gesture Right",Vector2.RIGHT]]:regions[pair[0]]=[c+pair[1]*step_g,gr]
 func hit(global_pos:Vector2)->String:
 	_layout()
 	var p:=get_global_transform_with_canvas().affine_inverse()*global_pos
@@ -152,11 +164,17 @@ func _draw()->void:
 	glass.begin()
 	_layout()
 	var font:=ThemeDB.fallback_font
+	if gesture_menu and not editing:
+		draw_rect(Rect2(Vector2.ZERO,size),Color(0.04,0.08,0.13,0.48))
+		var title:="GESTURES"
+		var tw:float=font.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,20).x
+		draw_string(font,Vector2((size.x-tw)*0.5,maxf(22.0,size.y*0.5-button_radius*4.6)),title,HORIZONTAL_ALIGNMENT_LEFT,-1,20,Color.WHITE)
 	for a in regions:
 		var data:Array=regions[a];var c:Vector2=data[0];var r:float=data[1]
 		var pressed:bool=mode.down.has(a) or a in mode.touch_actions.values()
 		glass.plate(c,r*0.88,Color(0.69,0.84,0.97,0.68) if pressed else Color(1,1,1,0.40),GlassUI.tilt(str(a)))
 		var label:String={"Layout":"⚙","Gestures":"Gestures","Gesture Up":"↑","Gesture Down":"↓","Gesture Left":"←","Gesture Right":"→"}.get(a,a)
+		if gesture_menu and a=="Gestures":label="Close"
 		if editing and a==selected_control:draw_arc(c,r+3,0,TAU,32,Color(0.3,0.8,1.0),3.0,true)
 		if a=="Move" or a=="Flick":
 			var v:Vector2=mode.left_axis if a=="Move" else mode.right_axis

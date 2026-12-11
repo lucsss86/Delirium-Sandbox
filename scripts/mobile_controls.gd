@@ -252,6 +252,8 @@ func _layout()->void:
 		_add("Ride",quick_center+Vector2(quick_gap*3.5,0),quick_r)
 
 
+		_add("PoseWheel",quick_center+Vector2(-quick_gap,quick_gap),quick_r)
+		_add("HoldPose",quick_center+Vector2(0,quick_gap),quick_r)
 		_add("Flight",quick_center+Vector2(quick_gap,quick_gap),quick_r)
 		_add("Layout",quick_center+Vector2(quick_gap*2.0,quick_gap),quick_r)
 		_add("GetUp",quick_center+Vector2(-quick_gap*2.0,quick_gap),quick_r)

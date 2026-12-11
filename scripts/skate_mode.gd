@@ -35,6 +35,15 @@ var status:Label
 var info:Label
 var buttons:Dictionary={}
 var down:Dictionary={}
+const GESTURE_BITS={"Gesture Up":1,"Gesture Down":2,"Gesture Left":4,"Gesture Right":8}
+var gesture_queue:Array[int]=[]
+var gesture_release_pending:=false
+func queue_gesture(action:String)->void:
+	if GESTURE_BITS.has(action) and gesture_queue.size()<8:gesture_queue.append(int(GESTURE_BITS[action]))
+func _accept_gesture_step()->void:
+	if gesture_release_pending:gesture_release_pending=false
+	elif not gesture_queue.is_empty():
+		gesture_queue.pop_front();gesture_release_pending=true
 var flick:=Vector2.ZERO
 var flick_time:=0.0
 var mouse_stick:=Vector2.ZERO
@@ -155,7 +164,7 @@ func layout()->void:
 	hud.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM if mobile else Control.PRESET_BOTTOM_RIGHT)
 	hud.offset_right=140 if mobile else -10;hud.offset_left=-140 if mobile else -280;hud.offset_bottom=-15;hud.offset_top=-53
 	if is_instance_valid(touch_hud):
-		touch_hud.visible=shown and active and not loading and mobile and host.mobile_controls_enabled and not host.free_move
+		touch_hud.visible=shown and active and not loading and not host.free_move and (touch_hud.gesture_menu or (mobile and host.mobile_controls_enabled))
 		if not touch_hud.visible:
 			touch_hud.cancel_editor();reset_touch()
 		touch_hud.queue_redraw()
@@ -163,6 +172,8 @@ func covers(pos:Vector2)->bool:
 	return (is_instance_valid(hud) and hud.visible and hud.get_global_rect().has_point(pos)) or (is_instance_valid(touch_hud) and touch_hud.visible and not touch_hud.hit(pos).is_empty())
 func reset_touch()->void:
 	down.clear();touch_actions.clear();left_touch=-1;right_touch=-1;left_axis=Vector2.ZERO;right_axis=Vector2.ZERO
+	gesture_queue.clear();gesture_release_pending=false
+	manual_fingers.clear();manual_mouse=false
 	if is_instance_valid(touch_hud):touch_hud.queue_redraw()
 func input_touch(event:InputEvent)->bool:
 	if not active or not is_instance_valid(touch_hud):return false
@@ -170,7 +181,7 @@ func input_touch(event:InputEvent)->bool:
 	if event is InputEventScreenTouch:
 		var id:int=event.index
 		if not event.pressed:
-			if not touch_actions.has(id):return false
+			if not touch_actions.has(id):return touch_hud.visible and touch_hud.gesture_menu
 			var a:String=touch_actions[id];touch_actions.erase(id)
 			if id==left_touch:left_touch=-1;left_axis=Vector2.ZERO
 			if id==right_touch:right_touch=-1;right_axis=Vector2.ZERO
@@ -178,7 +189,9 @@ func input_touch(event:InputEvent)->bool:
 			touch_hud.queue_redraw();return true
 		if not touch_hud.visible:return false
 		var action:String=touch_hud.hit(event.position)
-		if action.is_empty():return false
+		if action.is_empty():
+			if touch_hud.gesture_menu:touch_hud.close_gestures();return true
+			return false
 		if action=="Move" and left_touch>=0:return true
 		if action=="Flick" and right_touch>=0:return true
 		touch_actions[id]=action
@@ -189,9 +202,13 @@ func input_touch(event:InputEvent)->bool:
 			"Off / on":toggle_mount()
 			"Bail":bail("manual")
 			"Layout":reset_touch();touch_hud.begin_edit()
-			"Gestures":reset_touch();touch_hud.toggle_gestures()
+			"Gestures":
+				if touch_hud.gesture_menu:touch_hud.close_gestures()
+				else:reset_touch();touch_hud.toggle_gestures()
+			"Gesture Up","Gesture Down","Gesture Left","Gesture Right":queue_gesture(action)
 			_:_hold(action,true)
 		touch_hud.queue_redraw();return true
+	if event is InputEventScreenDrag and touch_hud.visible and touch_hud.gesture_menu:return true
 	if event is InputEventScreenDrag and touch_actions.has(event.index):
 		if event.index==left_touch:left_axis=touch_hud.axis("Move",event.position)
 		if event.index==right_touch:right_axis=touch_hud.axis("Flick",event.position)
@@ -496,10 +513,7 @@ func _controls(dt:float)->Array:
 	if _key("skate_rb","RB"):bit|=0x200
 	if _key("skate_ls"):bit|=0x40
 	if _key("skate_rs"):bit|=0x80
-	if _key("skate_gup","Gesture Up"):bit|=1
-	if _key("skate_gdown","Gesture Down"):bit|=2
-	if _key("skate_gleft","Gesture Left"):bit|=4
-	if _key("skate_gright","Gesture Right"):bit|=8
+	if not gesture_release_pending and not gesture_queue.is_empty():bit|=gesture_queue[0]
 	var right:=right_axis if right_touch>=0 else mouse_stick
 	if left_touch>=0:
 		steer=left_axis.x
@@ -533,6 +547,14 @@ func _controls(dt:float)->Array:
 func key(event:InputEventKey)->bool:
 	if not active:return false
 	var a:String=PCBindings.resolve("Skate 3",event)
+	if a=="skate_gmenu":
+		if event.pressed and not event.echo and not loading and not host.free_move and is_instance_valid(touch_hud):
+			if touch_hud.gesture_menu:touch_hud.close_gestures()
+			else:reset_touch();touch_hud.toggle_gestures();layout()
+		return true
+	if a in ["skate_gup","skate_gdown","skate_gleft","skate_gright"]:
+		if event.pressed and not event.echo and not host.free_move and not loading:queue_gesture({"skate_gup":"Gesture Up","skate_gdown":"Gesture Down","skate_gleft":"Gesture Left","skate_gright":"Gesture Right"}[a])
+		return true
 	if a=="skate_toggle" and event.pressed and not event.echo:
 		host._toggle_skate();return true
 	if a=="skate_mount":
@@ -700,7 +722,7 @@ func tick(dt:float)->void:
 	else:mouse_stick*=exp(-dt*12.0)
 	if not loading:
 		var result:int=host.runtime.skate_step(dt_pending,c[0],c[1],c[2],c[3],c[4],c[5],c[6])
-		if result>0:score_step_dt=dt_pending;dt_pending=0.0
+		if result>0:score_step_dt=dt_pending;dt_pending=0.0;_accept_gesture_step()
 		elif result<0:host._skate_failed("Skate native step failed: "+str(host.runtime.last_error()))
 func post_physics(dt:float)->void:
 	if active and meat.actor>=0 and (not meat.engine or meat.done>=0.0):meat.sample(dt,false)
