@@ -12,7 +12,7 @@ var gesture_time:float=0.0
 var gesture_stop:bool=false
 func _init(pose_bank)->void:
 	bank=pose_bank
-	var source:Variant=JSON.parse_string(FileAccess.get_file_as_string("res://assets/offboard/combat_emotes.json"))
+	var source:Variant=JSON.parse_string(preload("res://scripts/lossless_asset.gd").text("res://assets/offboard/combat_emotes.json"))
 	if source is Dictionary:data=source
 func reset()->void:
 	action.clear();queued_angle=-1.0;ready_requested=false;ready_time=0.0;gesture_base="";gesture_phase="";gesture_time=0.0;gesture_stop=false

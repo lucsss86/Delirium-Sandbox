@@ -53,7 +53,7 @@ func _init(engine, definition:Array, gta1040:bool=false) -> void:
 				if not wilma_idle_clip.is_empty():clips["wilma_idle"]=wilma_idle_clip
 				return
 	# Original assets retained as a compatibility fallback.
-	var parsed:Variant=JSON.parse_string(FileAccess.get_file_as_string(clip_path))
+	var parsed:Variant=JSON.parse_string(preload("res://scripts/lossless_asset.gd").text(clip_path))
 	if parsed is Dictionary:clips=parsed
 	if not wilma_idle_clip.is_empty():clips["wilma_idle"]=wilma_idle_clip
 func _packed_clip(name:String)->PackedFloat32Array:

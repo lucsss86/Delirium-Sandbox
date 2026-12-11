@@ -27,3 +27,5 @@ lights_and_shadows/directional_shadow/size=4096
 lights_and_shadows/directional_shadow/size.mobile=2048
 [physics]
 common/physics_ticks_per_second=60
+[editor_plugins]
+enabled=PackedStringArray("res://addons/phoria_lossless_export/plugin.cfg")

@@ -8,7 +8,7 @@ func _initialize()->void:
 		printerr(runtime.last_error());quit(2);return
 	var id:int=runtime.spawn(Vector3(0,0.07,0),0.0)
 	if id<0:quit(3);return
-	var data=JSON.parse_string(FileAccess.get_file_as_string("res://assets/animations/clips.json"))
+	var data=JSON.parse_string(preload("res://scripts/lossless_asset.gd").text("res://assets/animations/clips.json"))
 	for clip in ["front","back"]:
 		var raw:=PackedFloat32Array(data[clip]["frames"].back())
 		var state:=PackedFloat32Array()

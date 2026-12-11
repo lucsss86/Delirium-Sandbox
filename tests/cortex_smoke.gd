@@ -14,7 +14,7 @@ func run_test()->void:
 	check(hero>=0 and npc>=0 and c.eligible(npc) and not c.eligible(hero),"eligible NPC, player excluded")
 	c._ui();await get_tree().process_frame
 	c.open(npc);check(c.active(),"interaction panel opens")
-	check(c.category.item_count==10 and c.phrases.item_count>5,"premade phrase chooser")
+	check(c.category.item_count==c.Language.PROMPTS.size() and c.category.item_count>=10 and c.phrases.item_count>5,"premade phrase chooser")
 	var variations:int=c.Language.variant_count();check(variations>=10000,"unique contextual phrase variants: "+str(variations))
 	c.reply(npc,"I like pizza.");c.reply(npc,"What do I like?");check(str(c.mind(npc).last).contains("pizza"),"remembers a personal fact")
 	c.reply(npc,"My name is Lucas.");check(c.mind(npc).player_name=="Lucas","remembers player name")

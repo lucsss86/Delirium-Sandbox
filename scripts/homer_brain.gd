@@ -1042,6 +1042,7 @@ func _gun(id:int,target:int,threat_only:bool=false)->bool:
 	_stop_learned(id);host.runtime.walk(id,0.0,0.0,host.yaw)
 	host._release_native_authority(id);host.recovery.interrupt_action(id);host.recovery.cancel(id);host.runtime.animated(id,0)
 	actions[id]={"kind":"Threaten" if threat_only else "Gun aim","target":target,"t":0.0,"duration":rng.randf_range(2.0,4.0),"fired":false,"next_fire":float(reaction_gun_intent.get(id,{}).get("next_fire",0.0)),"shots":0,"lost_view":0.0}
+	cortex.social.record_own(id,target,"challenge" if threat_only else "fight")
 	if not threat_only:reaction_gun_intent[id]={"target":target,"next_fire":float(actions[id].next_fire)}
 	if not living.has(id):emotions.on_aim(id,target)
 	if threat_only and not living.is_officer(id):living.witness_event(target,id,host.runtime.center(target),2)
@@ -1142,9 +1143,9 @@ func _shoot_ray(id:int,weapon:int,f:PackedFloat32Array,aim:Vector3=Vector3.ZERO)
 		if host.injuries!=null:host.injuries.hit(victim,part,point,host.injuries.weapon_damage(sandbox.weapon_damage(weapon),sandbox.weapon_power(weapon)),true)
 		return true
 	if host.monsters.relentless(victim) and host.monsters.bullet_hit(victim,part,point,dir,sandbox.weapon_damage(weapon),sandbox.weapon_power(weapon),id):
-		cortex.social.shot_pain(victim,id,sandbox.weapon_damage(weapon));cortex.social.witness(victim,id,point,false);return true
+		cortex.social.record_own(id,victim,"shot");cortex.social.shot_pain(victim,id,sandbox.weapon_damage(weapon));cortex.social.witness(victim,id,point,false);return true
 	if _armed_light_hit(victim,id,weapon,part,point,dir):
-		cortex.social.shot_pain(victim,id,sandbox.weapon_damage(weapon));cortex.social.witness(victim,id,point,false);return true
+		cortex.social.record_own(id,victim,"shot");cortex.social.shot_pain(victim,id,sandbox.weapon_damage(weapon));cortex.social.witness(victim,id,point,false);return true
 	if actions.has(victim):
 		var prior:Dictionary=actions[victim]
 		if living.has(victim) and prior.kind in ["Gun aim","Threaten"]:
@@ -1163,6 +1164,7 @@ func _shoot_ray(id:int,weapon:int,f:PackedFloat32Array,aim:Vector3=Vector3.ZERO)
 		if host.runtime.weapon_shot(victim,weapon,part,point,dir,old)>=0:hp=0.0
 	else:hp=host.runtime.weapon_shot(victim,weapon,part,point,dir,old)
 	if hp>=0:
+		if old>hp:cortex.social.record_own(id,victim,"shot")
 		if hp>0.0:cortex.social.shot_pain(victim,id,maxf(0.0,old-hp))
 		cortex.social.witness(victim,id,point,hp<=0.0)
 		if host.injuries!=null:host.injuries.hit(victim,part,point,host.injuries.weapon_damage(maxf(0.0,old-hp),sandbox.weapon_power(weapon)),part!=12)
@@ -1827,7 +1829,8 @@ func _face_target(id:int,f:PackedFloat32Array,at:Vector3)->bool:
 	return absf(angle)<0.48
 func _damage(id:int,amount:float,source:int,point:Vector3,interrupt_combo:bool=true,part:int=-1,blunt_only:bool=false)->void:
 	if not host.agents.has(id) or not sandbox._alive(id):return
-	if source>=0 and amount>0.0:MusicManager.combat_event()
+	if source>=0 and amount>0.0:
+		MusicManager.combat_event();cortex.social.record_own(source,id,"hit")
 	if host.injuries!=null:
 		if part>=0:host.injuries.hit(id,part,point,amount*0.45,not blunt_only)
 		else:host.injuries.blunt(id,point,amount,not blunt_only)
@@ -1908,7 +1911,7 @@ func _witness(victim:int,dead:bool)->void:
 	if dead:cortex.social.witness(victim,source,at,true)
 	var witnesses:Array=[]
 	for id in sandbox.brains.keys():
-		if id==victim or id==source or id==sandbox.hero or Fighters.PROFILES.has(str(sandbox.roles.get(id,""))) or not physical(id) or blocked(id):continue
+		if id==victim or id==source or id==sandbox.hero or cortex.social.owns_event(id,victim) or hostile(id,victim) or Fighters.PROFILES.has(str(sandbox.roles.get(id,""))) or not physical(id) or blocked(id):continue
 		if actions.has(id) and actions[id]["kind"] in ["Punch","Box guard","Gun aim","Threaten","Arrest","Suplex","Grapple hold","Tackle","Grapple"]:continue
 		var b:Dictionary=sandbox.brains[id]
 		if b.get("state","") in ["Fight","Pursue","Aim","Threatening"] or int(focus.get(id,-1))==victim:continue

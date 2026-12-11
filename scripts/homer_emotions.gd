@@ -31,7 +31,7 @@ func forget(id:int)->void:
 	release(id);claimed.erase(id);aid_claims.erase(id)
 func owns(id:int)->bool:return owned.has(id)
 func on_loss(id:int,victim:int,source:int,at:Vector3)->bool:
-	if not sandbox.brains.has(id):return false
+	if not sandbox.brains.has(id) or brain.cortex.social.owns_event(id,victim) or brain.hostile(id,victim):return false
 	var temperament:Dictionary=brain._personality(id)
 	var bond:float=brain.relation(id,victim)
 	var empathy:float=float(temperament["empathy"])
@@ -110,7 +110,7 @@ func _discover(id:int,b:Dictionary,pos:Vector3)->void:
 		if not host.agents.has(old) or seen[old]!=brain.identities.get(old,-1):seen.erase(old)
 	var nearest:int=-1;var distance:float=10.0
 	for victim in host.agents:
-		if victim==id or sandbox._alive(victim) or seen.has(victim):continue
+		if victim==id or sandbox._alive(victim) or seen.has(victim) or brain.cortex.social.owns_event(id,victim):continue
 		# Bodies on the floor are easy to miss with a single COM ray. Try chest,
 		# head and elevated center samples; still require actual line of sight.
 		var at:Vector3=sandbox.sense_center(victim);var gap:float=pos.distance_to(at)
@@ -124,10 +124,10 @@ func _discover(id:int,b:Dictionary,pos:Vector3)->void:
 	var temperament:Dictionary=brain._personality(id)
 	var courage:float=float(temperament["courage"]);var empathy:float=float(temperament["empathy"]);var expression:float=float(temperament["expressiveness"])
 	var reaction:String="Inspect"
-	if courage<0.28:reaction="Retreat"
+	if brain.hostile(id,nearest):reaction="Guarded"
+	elif courage<0.28:reaction="Retreat"
 	elif expression>0.66:reaction="Shock"
 	elif empathy>0.52:reaction="Call help"
-	elif brain.hostile(id,nearest):reaction="Guarded"
 	b["corpse"]={"victim":nearest,"identity":brain.identities.get(nearest,-1),"kind":reaction,"until":brain.time+brain.rng.randf_range(9.0,14.0),"acted":false,"voice_done":false}
 	b["fear"]=maxf(float(b.get("fear",0.0)),0.65 if reaction=="Retreat" else 0.30)
 	b["sadness"]=maxf(float(b.get("sadness",0.0)),empathy*0.75)
@@ -261,7 +261,7 @@ func _comfort_decide(id:int,b:Dictionary,pos:Vector3)->bool:
 	b.move=Vector2.ZERO;b.state="Comforting grieving companion"
 	if c.phase!="Reach":
 		c.phase="Reach";c.started=brain.time;brain._turn_toward(id,at)
-		brain.cortex.speak(id,"sound","They're already gone... Please stop. Come with me.",true)
+		brain.cortex.speak(id,"sound",brain.cortex.Language.say("comfort",brain.rng,str(brain.cortex.mind(id).last)),true)
 	return true
 func _comfort_pose(id:int,b:Dictionary,dt:float)->bool:
 	var c:Dictionary=b.get("comfort_pull",{})

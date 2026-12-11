@@ -7,11 +7,30 @@ var sandbox
 var handled:Dictionary={}
 var pending:Array=[]
 var last_contacts:Dictionary={}
+var sample_poses:Dictionary={}
+var sample_geometry:Dictionary={}
+var sampling:bool=false
+func _start_sample()->void:
+	sampling=true;sample_poses.clear();sample_geometry.clear()
+func _end_sample()->void:
+	sampling=false;sample_poses.clear();sample_geometry.clear()
+func _pose(id:int)->PackedFloat32Array:
+	if not sampling:return host.runtime.part_frames(id)
+	if not sample_poses.has(id):sample_poses[id]=host.runtime.part_frames(id)
+	return sample_poses[id]
+func _geometry(prop:RigidBody3D)->Array:
+	var key:int=prop.get_instance_id()
+	if sampling and sample_geometry.has(key):return sample_geometry[key]
+	var out:Array=[]
+	for section in host._prop_collision_parts(prop):
+		var t:Transform3D=section[0];out.append([t,section[1],t.affine_inverse()])
+	if sampling:sample_geometry[key]=out
+	return out
 const CONTACT_PARTS=[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]
 func _init(owner)->void:
 	cortex=owner;brain=owner.brain;host=owner.host;sandbox=owner.sandbox
 func clear()->void:
-	handled.clear();pending.clear();last_contacts.clear()
+	handled.clear();pending.clear();last_contacts.clear();_end_sample()
 func forget(id:int)->void:
 	for key in handled.keys():
 		var r:Dictionary=handled[key]
@@ -19,10 +38,10 @@ func forget(id:int)->void:
 		else:r.witnesses.erase(id)
 	last_contacts.erase(id)
 func eye(id:int)->Vector3:
-	var f:PackedFloat32Array=host.runtime.part_frames(id)
+	var f:PackedFloat32Array=_pose(id)
 	return brain._p(f,12) if f.size()==147 else host.runtime.center(id)+Vector3.UP*.45
 func sees(id:int,point:Vector3,prop:RigidBody3D=null)->bool:
-	var f:PackedFloat32Array=host.runtime.part_frames(id)
+	var f:PackedFloat32Array=_pose(id)
 	if f.size()!=147:return false
 	var origin:Vector3=brain._p(f,12);var delta:Vector3=point-origin
 	if delta.length_squared()>144.0:return false
@@ -30,7 +49,7 @@ func sees(id:int,point:Vector3,prop:RigidBody3D=null)->bool:
 	var side:Vector3=brain._p(f,18)-brain._p(f,14);side.y=0.0
 	var forward:Vector3=Vector3.UP.cross(side).normalized()
 	# Wide peripheral field; close physical hazards can be noticed from any direction.
-	if delta.length()>1.25 and forward.length_squared()>.1 and forward.dot(delta.normalized())<-.30:return false
+	if delta.length_squared()>1.5625 and forward.length_squared()>.1 and forward.dot(delta.normalized())<-.30:return false
 	var q:=PhysicsRayQueryParameters3D.create(origin,point,1)
 	if is_instance_valid(prop):q.exclude=[prop.get_rid()]
 	return host.get_world_3d().direct_space_state.intersect_ray(q).is_empty()
@@ -98,6 +117,13 @@ func weapon_notice(id:int,source:int,victim:int)->void:
 	cortex._remember(m,"I saw "+_source_name(source)+(" holding a gun" if stage=="held" else " pointing a gun at me" if victim==id else " pointing a gun at someone"))
 	if stage=="held" and known_police and (role=="officer" or courage>.45):return
 	var lines:Array
+	# A participant recognizes an ongoing encounter, not an inexplicable event.
+	if cortex.social.active_participant(id,source) and stage!="held":
+		if stage=="aimed_at_me":
+			cortex.speak(id,"threat","I know. I'm still here.",true)
+			brain.threats.aim(id,source)
+		return
+	if victim>=0 and cortex.social.active_participant(id,victim) and stage=="aimed_at_other":return
 	if stage=="held":
 		lines=["Hey... is that a gun?","Uh, why are you carrying that?","Okay... I'll give you some space.","Easy, man. I don't want trouble."] if role!="officer" else ["Keep that weapon lowered.","Sir, be careful with that firearm."]
 	elif stage=="aimed_at_other":
@@ -112,8 +138,8 @@ func _velocity(prop:RigidBody3D)->Vector3:
 	return prop.get_meta("map_velocity",Vector3.ZERO) if prop.freeze else prop.linear_velocity
 func _nearest(prop:RigidBody3D,at:Vector3)->Vector3:
 	var best:float=INF;var point:Vector3=prop.global_position
-	for section in host._prop_collision_parts(prop):
-		var t:Transform3D=section[0];var half:Vector3=section[1];var local:Vector3=t.affine_inverse()*at
+	for section in _geometry(prop):
+		var t:Transform3D=section[0];var half:Vector3=section[1];var local:Vector3=section[2]*at
 		var p:Vector3=t*local.clamp(-half,half);var d:float=p.distance_squared_to(at)
 		if d<best:best=d;point=p
 	return point
@@ -129,6 +155,7 @@ func object_notice(id:int,prop:RigidBody3D,point:Vector3,urgent:bool)->void:
 	if not brain.blocked(id) and not brain.actions.has(id):brain._look(id,point)
 func scan()->void:
 	if not sandbox.ai_enabled:return
+	_start_sample()
 	for key in handled.keys():
 		var r:Dictionary=handled[key]
 		if cortex.clock>=float(r.until) or not is_instance_valid(r.node.get_ref()):handled.erase(key)
@@ -147,11 +174,12 @@ func scan()->void:
 			if s>score:score=s;chosen=[source,victim]
 		if not chosen.is_empty():weapon_notice(id,chosen[0],chosen[1])
 		var best:float=INF;var picked:RigidBody3D=null;var at:=Vector3.ZERO;var urgent:bool=false
+		var actor_velocity:Vector3=host.runtime.velocity(id)
 		for prop in host.props:
 			if not is_instance_valid(prop) or not prop.has_meta("half") or prop.has_meta("held_grip"):continue
-			var half:Vector3=prop.get_meta("half");var dist:float=p.distance_to(prop.global_position)
-			if dist>half.length()+2.8:continue
-			var v:Vector3=_velocity(prop)-host.runtime.velocity(id);var near:Vector3=_nearest(prop,p);var gap:float=p.distance_to(near)
+			var half:Vector3=prop.get_meta("half");var bound:float=half.length()+2.8
+			if p.distance_squared_to(prop.global_position)>bound*bound:continue
+			var v:Vector3=_velocity(prop)-actor_velocity;var near:Vector3=_nearest(prop,p);var gap:float=p.distance_to(near)
 			var closing:bool=v.length_squared()>.5 and (p-near).dot(v)>0.0
 			var risk:bool=closing and gap<1.6+minf(v.length()*.22,1.4)
 			if gap>.8 and not risk:continue
@@ -159,6 +187,7 @@ func scan()->void:
 			var s:float=gap-(2.0 if risk else 0.0)
 			if s<best:best=s;picked=prop;at=near;urgent=risk
 		if is_instance_valid(picked):object_notice(id,picked,at,urgent)
+	_end_sample()
 func decide(id:int,b:Dictionary,p:Vector3)->bool:
 	var m:Dictionary=cortex.mind(id);var w:Dictionary=m.get("weapon_notice",{});var o:Dictionary=m.get("object_notice",{})
 	if b.has("protect") or b.has("aid") or b.has("grief") or b.has("danger_response") or brain.blocked(id) or brain.actions.has(id):return false
@@ -180,29 +209,33 @@ func before_step()->void:
 	for prop in host.props:
 		if is_instance_valid(prop) and prop.has_meta("half") and not prop.has_meta("held_grip") and _velocity(prop).length_squared()>.64:moving.append(prop)
 	if moving.is_empty():return
+	_start_sample()
 	for id in sandbox.brains:
 		if not cortex.eligible(id):continue
 		var p:Vector3=host.runtime.center(id);var nearby:Array=[]
 		for prop in moving:
-			if p.distance_to(prop.global_position)<Vector3(prop.get_meta("half")).length()+1.6:nearby.append(prop)
+			var reach:float=Vector3(prop.get_meta("half")).length()+1.6
+			if p.distance_squared_to(prop.global_position)<reach*reach:nearby.append(prop)
 		if nearby.is_empty():continue
-		var f:PackedFloat32Array=host.runtime.part_frames(id);var motion:PackedFloat32Array=host.runtime.part_motion(id)
+		var f:PackedFloat32Array=_pose(id);var motion:PackedFloat32Array=host.runtime.part_motion(id)
 		if f.size()!=147 or motion.size()!=126:continue
 		var best:Dictionary={};var best_score:float=0.0
 		for prop in nearby:
 			var key:int=prop.get_instance_id()
 			if cortex.clock<float(last_contacts.get(id,{}).get(key,0)):continue
+			var pv:Vector3=_velocity(prop)
 			for part in CONTACT_PARTS:
 				if host.runtime.is_severed(id,part):continue
 				var at:Vector3=brain._p(f,part);var point:Vector3=_nearest(prop,at);var delta:Vector3=at-point;var gap:float=delta.length()
 				var radius:float=clampf(float(host.agents[id].rig[part].get("radius",.08)),.035,.25)
 				if gap>radius+.16:continue
-				var pv:Vector3=_velocity(prop);var v:=Vector3(motion[part*6],motion[part*6+2],-motion[part*6+1]);var normal:Vector3=delta.normalized() if gap>.005 else (at-prop.global_position).normalized()
+				var v:=Vector3(motion[part*6],motion[part*6+2],-motion[part*6+1]);var normal:Vector3=delta.normalized() if gap>.005 else (at-prop.global_position).normalized()
 				var closing:float=(pv-v).dot(normal)
 				if closing<.8:continue
 				var score:float=closing/(.15+gap)
 				if score>best_score:best_score=score;best={"id":id,"part":part,"prop":prop,"velocity":v,"normal":normal,"closing":closing,"point":point}
 		if not best.is_empty():pending.append(best)
+	_end_sample()
 func after_step()->void:
 	for r in pending:
 		var id:int=r.id;var part:int=r.part;var prop:RigidBody3D=r.prop

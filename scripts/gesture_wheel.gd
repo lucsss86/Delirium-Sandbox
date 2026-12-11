@@ -29,7 +29,7 @@ const HANDS=["BOTH","LEFT","RIGHT"]
 var moving:Array[String]=[]
 var moving_labels:Array[String]=[]
 func _load_moving()->void:
-	var data:Variant=JSON.parse_string(FileAccess.get_file_as_string("res://assets/offboard/combat_emotes.json"))
+	var data:Variant=JSON.parse_string(preload("res://scripts/lossless_asset.gd").text("res://assets/offboard/combat_emotes.json"))
 	if not data is Dictionary:return
 	var channels:Dictionary=data.get("channels",{})
 	for key in channels:

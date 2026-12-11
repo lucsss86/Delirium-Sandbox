@@ -6,6 +6,7 @@ var host
 var sandbox
 var exchanges:Dictionary={}
 var next_scan:float=0.0
+const Language=preload("res://scripts/cortex_language.gd")
 func _init(owner)->void:
 	cortex=owner;brain=owner.brain;host=owner.host;sandbox=owner.sandbox
 func clear()->void:
@@ -19,22 +20,59 @@ func role(id:int)->String:
 	if r in ["Bandit","Criminal","Terrorist","Bomber"]:return "bandit"
 	if r in ["Fighter","Fighter Homer","Berserk","Ninja","Swordsman","Lancer"]:return "fighter"
 	return "civilian"
+func record_own(id:int,other:int,kind:String)->void:
+	if not cortex.eligible(id) or id==other or not host.agents.has(other):return
+	var m:Dictionary=cortex.mind(id);var ledger:Dictionary=m.get("own_events",{});var key:String=str(brain.identities.get(other,-1))
+	if ledger.has(key) and str(ledger[key].kind)==kind and cortex.clock-float(ledger[key].at)<1.0:return
+	if ledger.size()>=24 and not ledger.has(key):ledger.erase(ledger.keys()[0])
+	ledger[key]={"id":other,"kind":kind,"at":cortex.clock};m.own_events=ledger
+	cortex._remember(m,"I was involved in an encounter ("+kind+")")
+func owns_event(id:int,other:int)->bool:
+	if not cortex.minds.has(id) or not host.agents.has(other):return false
+	var e:Dictionary=cortex.minds[id].get("own_events",{}).get(str(brain.identities.get(other,-1)),{})
+	return not e.is_empty()
+func active_participant(id:int,other:int)->bool:
+	if other<0:return false
+	var a:Dictionary=brain.actions.get(id,{})
+	if int(a.get("target",-1))==other and str(a.get("kind","")) in ["Threaten","Gun aim","Punch","Arrest"]:return true
+	if not cortex.minds.has(id):return false
+	var e:Dictionary=cortex.minds[id].get("own_events",{}).get(str(brain.identities.get(other,-1)),{})
+	return not e.is_empty() and cortex.clock-float(e.get("at",-100))<12.0
+func account(id:int)->String:
+	var m:Dictionary=cortex.mind(id)
+	if not m.get("own_events",{}).is_empty():return Language.say("own_incident",brain.rng,str(m.last))
+	var event:Dictionary=m.get("incident",{})
+	if not event.is_empty():return "I saw someone get hurt." if not bool(event.get("dead",false)) else "I saw someone die. I wish I hadn't."
+	if m.has("heard_incident"):return "Someone told me about it, but I didn't see it myself."
+	return "I don't know. I wasn't there."
+func update_pain(id:int,m:Dictionary)->void:
+	var pain:float=maxf(0.0,float(m.get("pain",0.0))-.009)
+	m.pain=pain
+	if pain<.14 or cortex.clock<float(m.get("next_pain_line",INF)):return
+	m.next_pain_line=cortex.clock+brain.rng.randf_range(2.8,5.0)
+	if cortex.clock<float(m.speech_at) or brain.rng.randf()>clampf(pain+.28,.3,.95):return
+	m.pain_speech_until=cortex.clock+.85
+	cortex.speak(id,"pain",Language.say("pain_followup",brain.rng,str(m.last)),true)
+	if pain>.45:
+		brain.voice.speak(id,"pain",2)
+		sandbox.brains[id]["pain_until"]=maxf(float(sandbox.brains[id].get("pain_until",0.0)),brain.time+1.5)
 func shot_pain(id:int,source:int,amount:float)->void:
 	if not cortex.eligible(id) or amount<=0.0:return
 	var m:Dictionary=cortex.mind(id)
 	var distress:float=clampf(amount/35.0,.25,1.0)
-	m["pain"]=maxf(float(m.get("pain",0.0)),distress)
+	m["pain"]=minf(1.0,maxf(float(m.get("pain",0.0)),distress)+distress*.12)
+	m["next_pain_line"]=cortex.clock+brain.rng.randf_range(2.4,4.0)
 	m.fear=minf(1.0,float(m.fear)+distress*.22)
 	m.topic="hurt"
 	var repeat:bool=cortex.clock<float(m.get("pain_repeat",0.0))
 	m["pain_speech_until"]=cortex.clock+1.5;m["pain_repeat"]=cortex.clock+.35
 	cortex._remember(m,"I was shot")
-	sandbox.brains[id]["pain_until"]=brain.time+3.5
+	sandbox.brains[id]["pain_until"]=brain.time+6.0
 	forget(id)
 	if repeat:return
-	var lines:Array=["AGH! That hurts!","Ow! Oh God... it hurts!","AH! I've been hit!","Ngh... I can't...","Ow! Damn it, that hurts!"]
-	if float(m.resilience)>.70:lines=["Gah! I'm hit!","Ngh... I'm still here!","Ah, damn it!"]
-	cortex.speak(id,"pain",str(lines[brain.rng.randi_range(0,lines.size()-1)]),true)
+	var line:String=Language.say("pain",brain.rng,str(m.last),true)
+	if float(m.resilience)>.70 and distress<.65:line=Language.say("pain_followup",brain.rng,str(m.last))
+	cortex.speak(id,"pain",line,true)
 	brain.voice.speak(id,"pain",4)
 func companion(id:int,other:int)->bool:
 	if not host.agents.has(id) or not host.agents.has(other):return false
@@ -42,9 +80,9 @@ func companion(id:int,other:int)->bool:
 func witness(victim:int,source:int,point:Vector3,dead:bool=false)->void:
 	if not sandbox.ai_enabled or not brain.witness_reactions:return
 	for id in sandbox.brains:
-		if id in [victim,source] or not cortex.eligible(id):continue
+		if id in [victim,source] or not cortex.eligible(id) or owns_event(id,victim):continue
 		var p:Vector3=host.runtime.center(id)
-		if p.distance_squared_to(point)>100.0 or not sandbox._visible(p+Vector3.UP*.35,point+Vector3.UP*.15):continue
+		if p.distance_squared_to(point)>100.0 or brain.hostile(id,victim) or not sandbox._visible(p+Vector3.UP*.35,point+Vector3.UP*.15):continue
 		var m:Dictionary=cortex.mind(id);var key:String="%s:%s"%[brain.identities.get(victim,-1),dead]
 		if m.get("witness_key","")==key and cortex.clock<float(m.get("witness_at",0)):continue
 		m.witness_key=key;m.witness_at=cortex.clock+4.0
@@ -62,7 +100,7 @@ func witness(victim:int,source:int,point:Vector3,dead:bool=false)->void:
 			_:line="No... no, please be okay!" if empathy>.65 else ("OH MY GOD!" if courage<.35 else "Somebody help! He's been hit!")
 		if bonded and empathy>.38:
 			var lines:Array=["No, no... why you?", "Please... don't leave me!", "No! This can't be happening!", "Oh no... please wake up!"] if dead else ["Oh no, no! You okay??", "Don't die on me, please!", "Hey! Stay with me, okay?", "Oh God! Are you hurt?!"]
-			line=str(lines[brain.rng.randi_range(0,lines.size()-1)])
+			line=Language.say("grief" if dead else "concern",brain.rng,str(m.last)) if brain.rng.randf()<.65 else str(lines[brain.rng.randi_range(0,lines.size()-1)])
 		cortex.speak(id,"sound",line,true);forget(id)
 		var b:Dictionary=sandbox.brains[id]
 		if not dead and (empathy>.60 or bonded) and courage>.35 and (role(id)!="bandit" or bonded) and not brain.hostile(id,victim) and not b.has("aid") and not b.has("protect"):
@@ -74,28 +112,39 @@ func _safe(id:int)->bool:
 func _line(id:int,peer:int,topic:String,turn:int)->String:
 	var m:Dictionary=cortex.mind(id);var n:Dictionary=cortex.mind(peer)
 	if topic=="incident":
-		if turn==0:return "Did you see what happened? Someone was shot."
-		if turn==1:return "I saw it too. Are they alright?" if n.has("incident") and m.has("incident") else "What? Is somebody hurt?"
-		if turn==2:return "I don't know. We should get help." if role(id)!="bandit" else "I don't know. I'm getting out of here."
-		return "Okay. Be careful."
-	if topic=="comfort":return ["Hey... are you doing okay?","I can't stop thinking about what happened.","I'm sorry. You're not alone.","Thanks for staying with me."][turn]
-	if role(id)=="officer":return ["Everything alright here?","Alright. Stay safe.","Let me know if anything happens.","Take care."][turn]
-	if topic=="role":return ["Hey, what are you up to?","Just keeping an eye on things.","Fair enough. Don't get into trouble.","Yeah, see you around."][turn]
-	return ["Hey, "+str(n.name)+". How's it going?" if m.get("contacts",{}).has(str(brain.identities.get(peer,-1))) else "Hey, how's it going?","Not too bad. Just taking a walk.","Yeah, it's been a weird day, hasn't it?","Tell me about it. See you around."][turn]
+		if not m.get("own_events",{}).is_empty() and turn==0:return account(id)
+		if turn==0:return _pick(["Did you see what happened? Somebody got hurt.","Hey... did you hear about that incident?","Something happened earlier. Did you see it?"],m)
+		if turn==1:
+			if m.has("incident"):return _pick(["Yeah, I saw it. I'm still shaken up.","I was there. It happened so fast.","Yeah... I wish I hadn't seen that."],m)
+			return _pick(["No. What happened? Is somebody hurt?","Wait, really? I didn't see anything.","Oh... I had no idea. Are they alright?"],m)
+		if turn==2:return _pick(["I don't know how they're doing. I hope somebody helped.","I'm not sure. I'm still trying to make sense of it.","I don't know. I really hope they're okay."],m)
+		return _pick(["Okay. Take care of yourself.","That's awful... thanks for telling me.","Yeah... let's hope things settle down."],m)
+	if topic=="comfort":return Language.say("comfort" if turn%2==0 else "comfort_reply",brain.rng,str(m.last))
+	if topic=="role":
+		var role_lines:Array=[["Hey, what are you up to?","Everything alright around here?","Busy day?"],["Just getting on with my day.","Not much going on at the moment.","Keeping an eye on things."],["Fair enough. Stay safe, alright?","Got it. Hope the rest of your day goes well.","Yeah, I understand."],["Thanks. See you around.","You too. Take care.","Alright, catch you later."]]
+		return _pick(role_lines[turn],m)
+	var casual:Array=[["Hey, how's it going?","Oh, hey! Haven't seen you in a bit.","How's your day been?"],["Not too bad. Just taking a walk.","Pretty quiet, actually. How about you?","I'm alright. Just getting some air."],["Yeah, same here. It's nice to have a minute.","I get that. It's been a long day.","Good to hear. I'm just doing my thing."],["Alright, I'll catch you later.","Nice talking to you. See you around.","Yeah, take care!"]]
+	if turn==0 and m.get("contacts",{}).has(str(brain.identities.get(peer,-1))):return "Hey, "+str(n.name)+". How've you been?"
+	return _pick(casual[turn],m)
+func _pick(lines:Array,m:Dictionary)->String:
+	var i:int=brain.rng.randi_range(0,lines.size()-1)
+	return str(lines[(i+1)%lines.size()]) if str(lines[i])==str(m.last) else str(lines[i])
 func begin(id:int,peer:int)->bool:
 	if id==peer or not _safe(id) or not _safe(peer) or brain.hostile(id,peer):return false
 	if exchanges.has(id) or exchanges.has(peer):return false
 	for x in exchanges.values():
 		if int(x.peer) in [id,peer]:return false
 	var m:Dictionary=cortex.mind(id);var n:Dictionary=cortex.mind(peer)
-	var topic:String="incident" if cortex.clock<float(m.get("incident",{}).get("until",0)) else ("comfort" if float(n.get("sadness",0))>.4 else ("role" if role(id)!="civilian" or role(peer)!="civilian" else "casual"))
+	var topic:String="incident" if (not m.get("own_events",{}).is_empty() and brain.rng.randf()<.45) or cortex.clock<float(m.get("incident",{}).get("until",0)) else ("comfort" if float(n.get("sadness",0))>.4 else ("role" if role(id)!="civilian" or role(peer)!="civilian" else "casual"))
 	exchanges[id]={"peer":peer,"a_identity":brain.identities.get(id,-1),"b_identity":brain.identities.get(peer,-1),"topic":topic,"turn":0,"at":cortex.clock};return true
 func tick()->void:
 	for id in exchanges.keys():
 		var x:Dictionary=exchanges[id];var peer:int=x.peer
-		if not _safe(id) or not _safe(peer) or brain.identities.get(id,-2)!=x.a_identity or brain.identities.get(peer,-2)!=x.b_identity or host.runtime.center(id).distance_squared_to(host.runtime.center(peer))>9.0 or not sandbox._visible(host.runtime.center(id),host.runtime.center(peer)):
+		if not _safe(id) or not _safe(peer) or brain.identities.get(id,-2)!=x.a_identity or brain.identities.get(peer,-2)!=x.b_identity or sandbox.sense_center(id).distance_squared_to(sandbox.sense_center(peer))>9.0:
 			exchanges.erase(id);continue
 		if cortex.clock<float(x.at):continue
+		if not sandbox._visible(sandbox.sense_center(id),sandbox.sense_center(peer)):
+			exchanges.erase(id);continue
 		var turn:int=x.turn;var speaker:int=id if turn%2==0 else peer;var listener:int=peer if speaker==id else id
 		var m:Dictionary=cortex.mind(speaker);var n:Dictionary=cortex.mind(listener)
 		var line:String=_line(speaker,listener,x.topic,turn);cortex.speak(speaker,"hello",line,true);cortex._history(n,str(m.name),line)
@@ -118,7 +167,8 @@ func alone(id:int)->void:
 	m.next_thought=cortex.clock+brain.rng.randf_range(25,55)
 	if brain.rng.randf()>.45:return
 	var line:String="Hmm... what should I do now?"
-	if float(m.get("sadness",0))>.35:line="I still can't believe that happened..."
+	if float(m.get("sadness",0))>.35:line=Language.say("sad",brain.rng,str(m.last))
+	elif float(m.get("pain",0))>.20:line=Language.say("pain_followup",brain.rng,str(m.last))
 	elif role(id)=="officer":line="Alright. Back to work."
 	elif role(id)=="bandit":line="Man, I need a break."
 	elif float(m.fear)>.3:line="Okay... just breathe."

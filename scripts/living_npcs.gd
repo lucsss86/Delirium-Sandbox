@@ -36,7 +36,7 @@ func register(id:int,role:String)->void:
 	var aggressive:bool=role in HOSTILES
 	var p:Dictionary={"role":role,"courage":clampf(r.randf_range(0.16,0.88)+(0.18 if officer else 0.0),0.05,0.98),"empathy":r.randf_range(0.18,0.94),"expressiveness":r.randf_range(0.22,0.95),"curiosity":r.randf_range(0.15,0.90),"sociability":r.randf_range(0.14,0.90),"aggression":r.randf_range(0.52,0.92) if aggressive else r.randf_range(0.02,0.36),"gait":r.randf_range(0.84,1.12),"skills":{},"goal":"","until":0.0,"next_social":brain.time+r.randf_range(1.5,4.0),"next_mischief":brain.time+r.randf_range(8.0,18.0),"next_perception":brain.time,"last_position":host.runtime.center(id),"last_health":float(host.agents[id].health),"last_sample":brain.time,"stuck":0.0,"incident":-1,"cover":Vector3.INF,"reported":[]}
 	if role in ["Terrorist","Bomber"]:
-		p.aggression=r.randf_range(.85,1.0);p.courage=r.randf_range(.70,.98)
+		p.aggression=r.randf_range(.96,1.0);p.courage=r.randf_range(.70,.98)
 		p.next_mischief=brain.time+r.randf_range(1.0,3.0)
 	elif role=="Criminal":p.next_mischief=brain.time+r.randf_range(16.0,30.0)
 	profiles[id]=p
@@ -138,10 +138,12 @@ func hear(origin:Vector3,source:int)->void:
 		if id==source or not sandbox._alive(id):continue
 		var p:Vector3=host.runtime.center(id)
 		if p.distance_squared_to(origin)>225.0:continue
-		var b:Dictionary=sandbox.brains[id];b["living_sound"]={"point":origin,"source":source if _visible(p,origin) else -1,"until":brain.time+5.0}
+		if brain.cortex.social.active_participant(id,source):continue
+		var visible:bool=_visible(p,origin)
+		var b:Dictionary=sandbox.brains[id];b["living_sound"]={"point":origin,"source":source if visible else -1,"until":brain.time+5.0}
 		if is_officer(id) and not is_officer(source) and brain.time>=float(b.get("living_sound_report",0.0)):
 			b["living_sound_report"]=brain.time+4.0
-			var known:int=source if sandbox._alive(source) and _visible(p,origin) else -1
+			var known:int=source if sandbox._alive(source) and visible else -1
 			_report(id,known,-1,origin,2)
 func begin_standoff(id:int,victim:int)->bool:
 	if not has(id) or not sandbox._alive(victim) or standoffs.has(id) or brain.actions.has(id):return false
@@ -304,7 +306,7 @@ func melee_choice(id:int,target:int,b:Dictionary)->bool:
 # Abstract sandbox encounter frequencies, not a separate combat or targeting engine.
 static func conflict_profile(role_name:String)->Vector3:
 	match role_name:
-		"Terrorist","Bomber":return Vector3(2.0,5.0,.85)
+		"Terrorist","Bomber":return Vector3(1.5,4.0,.95)
 		"Criminal":return Vector3(20.0,42.0,.20)
 		_:return Vector3(12.0,24.0,.35)
 func _role_conflict(id:int,b:Dictionary,p:Vector3)->bool:

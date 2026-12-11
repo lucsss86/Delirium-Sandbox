@@ -89,6 +89,7 @@ func process_sounds()->void:
 		if not visible:best*=0.62
 		if best<0.12:continue
 		var source:int=int(selected["source"]) if visible and _valid_source(selected) else -1
+		if brain.cortex.social.active_participant(id,source):continue
 		_receive(id,point,source,best*0.58,false)
 func _receive(id:int,point:Vector3,source:int,strength:float,direct:bool)->void:
 	var b:Dictionary=sandbox.brains[id];var old:Dictionary=b.get("danger_response",{})

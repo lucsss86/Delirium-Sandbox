@@ -1133,11 +1133,19 @@ func _bounded_prop_contacts(dt:float)->void:
 		movable.append(p)
 	if movable.is_empty():return
 	var pushes:Dictionary={}
+	var geometry:Dictionary={}
 	for id in agents:
 		if _skate_owns(id) or runtime.is_dead(id):continue
 		var center:Vector3=runtime.center(id);var nearby:Array[RigidBody3D]=[]
 		for p in movable:
-			if center.distance_to(p.global_position)<Vector3(p.get_meta("half",Vector3.ONE)).length()+1.6:nearby.append(p)
+			var reach:float=Vector3(p.get_meta("half",Vector3.ONE)).length()+1.6
+			if center.distance_squared_to(p.global_position)<reach*reach:
+				nearby.append(p)
+				if not geometry.has(p):
+					var sections:Array=[]
+					for section in _prop_collision_parts(p):
+						var t:Transform3D=section[0];sections.append([t,section[1],t.affine_inverse()])
+					geometry[p]=sections
 		if nearby.is_empty():continue
 		var frame:PackedFloat32Array=runtime.part_frames(id);var motion:PackedFloat32Array=runtime.part_motion(id)
 		if frame.size()!=147 or motion.size()!=126:continue
@@ -1149,8 +1157,8 @@ func _bounded_prop_contacts(dt:float)->void:
 			var radius:float=clampf(float(body_rig[j].get("radius",0.08)),0.035,0.25)
 			for p in nearby:
 				var best:float=INF;var normal:=Vector3.ZERO
-				for section in _prop_collision_parts(p):
-					var t:Transform3D=section[0];var half:Vector3=section[1];var local:Vector3=t.affine_inverse()*at
+				for section in geometry[p]:
+					var t:Transform3D=section[0];var half:Vector3=section[1];var local:Vector3=section[2]*at
 					var nearest:Vector3=local.clamp(-half,half);var d:Vector3=nearest-local
 					if d.length_squared()<0.000001:
 						var remaining:Vector3=half-local.abs()

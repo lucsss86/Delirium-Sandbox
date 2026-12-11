@@ -22,7 +22,7 @@ var hip_offset:=Vector3.ZERO
 var calibrated_rig:Array=[]
 func ready()->bool:
 	if pose_file!=null and reference.size()==25:return true
-	var data:Variant=JSON.parse_string(FileAccess.get_file_as_string("res://assets/offboard/clips.json"))
+	var data:Variant=JSON.parse_string(preload("res://scripts/lossless_asset.gd").text("res://assets/offboard/clips.json"))
 	if not data is Dictionary:return false
 	clips=data.get("clips",{});parents=data.get("parents",[])
 	if parents.size()!=25 or not clips.has("RIG_TPOSE"):return false

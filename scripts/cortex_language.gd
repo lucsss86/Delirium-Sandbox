@@ -10,8 +10,21 @@ const PROMPTS={
 	"Apologies":["I'm sorry.","I didn't mean it.","My bad, dude.","Let's start over.","I shouldn't have done that.","Please forgive me.","I was just joking.","No hard feelings?"],
 	"Requests":["Follow me.","Stay here.","Go away.","Wave at me.","Can you help me?","Pick up that block.","Push that object.","Kick that block.","Take a break.","Look at me."],
 	"Conversation":["Tell me something about yourself.","What's happening around here?","Do you like this place?","What do you want to do?","I had a strange day.","Have you made any friends?","That's interesting.","Tell me more."],
+	"Feelings":["Are you hurt?","How are you holding up?","I am here for you.","It is okay to be upset.","Do you need someone to stay with you?","Are you feeling better?"],
+	"Events":["What happened?","Did you see who did it?","Were you involved?","What did you do?","What happened to your friend?","What is your job?"],
 	"Goodbyes":["See you later.","Goodbye.","Take care.","I'll leave you alone.","Have a nice day.","Catch you later."]}
 const BANK={
+	"pain":["AGH! Oh, God!", "Ow! Ow, ow, ow!", "Ngh—! That hurts!", "Ah! I can't— I can't!", "Oh, damn... I've been hit!", "AAH! Somebody help!", "Gah! Give me a second!", "Ah, crap... it hurts so much!", "Ow! Please, stop!", "N-no... oh, man!", "Ahh! My God!", "Ngh! I'm trying...", "Oof! That really hurt!", "Ah! I need a minute!", "God, that stings!", "Agh! I can't believe this!"],
+	"pain_followup":["Ah... it still hurts.", "Ngh... just give me a second.", "I'm trying to keep it together.", "Ow... okay, okay...", "I can't get comfortable.", "Man, this is awful.", "I really need some help here.", "It hurts to move.", "Ah... I'm not doing too good.", "I'm still here. Just... give me a minute.", "I thought it'd stop hurting by now.", "Please, can somebody stay with me?"],
+	"sad":["I don't know what to say.", "I keep thinking about them.", "It's just not the same anymore.", "I can't believe they're gone.", "I wish things had gone differently.", "I'm trying, alright?", "I need a moment.", "I don't really feel like talking.", "I miss them already.", "I thought we had more time.", "I... I don't know.", "I'm not okay yet."],
+	"comfort_reply":["Thanks. I needed to hear that.", "Would you stay for a minute?", "I appreciate it. Really.", "I'm trying my best.", "I don't know what I'd do without you.", "Okay... I'll try.", "It helps having somebody here.", "Thank you for asking.", "I just need some time.", "Yeah... maybe you're right."],
+	"mood_ok":["Pretty good, actually.", "Not too bad. You?", "I've had worse days.", "Just taking things as they come.", "I'm alright, I think.", "Can't complain.", "Oh, you know. Same as usual.", "Feeling pretty good today.", "Better than I was earlier.", "Nothing too exciting going on."],
+	"job":["That's what I do around here.", "It's not always exciting.", "I'm just getting on with my day.", "Some days are busier than others.", "That's about it, really.", "I've been doing it for a while.", "I'm figuring things out as I go.", "It keeps me busy."],
+	"own_incident":["Yeah. I was involved.", "I know what happened. I was there.", "That was my fight.", "I remember being part of that.", "I wasn't just watching.", "I know. That got out of hand.", "I remember what I did.", "I was the one involved, yeah."],
+	"concern":["Hey, are you alright?", "Oh no... can you hear me?", "Easy, I'm here.", "Hey! Look at me for a second.", "Just hang in there, alright?", "Oh, man... someone help!", "Please say something.", "I'm here. You're not alone.", "Are you hurt? Tell me.", "Hey, I'm not going anywhere."],
+	"grief":["No... no, not you.", "Come on. Please wake up.", "Why did it have to be you?", "I can't... I can't do this.", "No, please. Please!", "I was just talking to you...", "Don't go. Please don't go.", "I can't believe this is happening.", "Oh, God... no.", "Please, just open your eyes."],
+	"comfort":["Hey... I'm here. Come with me.", "They're gone. I'm so sorry.", "You can stop now. You've done enough.", "Please. Let me help you up.", "I know. I know it hurts.", "You don't have to do this alone.", "Come on, take my hand.", "Let's get you somewhere quiet.", "I'm not leaving you here.", "It's okay to let go."],
+
 	"hello":["Hey, what's up?","Oh, hey there.","How's it going?","Hey, man. You alright?","Good to see somebody around here.","Hi! What's on your mind?","Hey, got something to tell me?","Oh, hello!"],
 	"friendly":["Aw, thanks!","You're not so bad yourself.","That's nice of you to say.","I appreciate that.","Hey, I needed that today.","Really? Thanks, man.","We get along pretty well.","That actually made me smile."],
 	"tease":["Ha! Very funny.","Oh, look who's talking.","Hey, give me a break.","Alright, comedian.","You got jokes, huh?","I'm choosing to ignore that.","Wow. You've been saving that one?","Yeah, yeah. Laugh it up."],
@@ -52,6 +65,10 @@ static func classify(raw:String)->String:
 	if contains_any(s,["my name is ","call me "]):return "introduce"
 	if contains_any(s,["what did i","remember me","remember what","my name","what was my","what do i like","where do i live"]):return "remember"
 	if (s.begins_with("i like ") and not s.begins_with("i like you")) or s.begins_with("i live in ") or s.begins_with("remember that "):return "fact"
+	if contains_any(s,["what happened","who did it","were you involved","what did you do","what happened to your friend"]):return "incident"
+	if contains_any(s,["your job","your occupation","what do you do for a living"]):return "job"
+	if contains_any(s,["i am here for you","it is okay to be upset","stay with you","i'm here for you"]):return "comfort"
+	if contains_any(s,["are you hurt","holding up","feeling better"]):return "mood"
 	if contains_any(s,["your name","who are you","about yourself"]):return "name"
 	if contains_any(s,["how are you","how's it going","how are you feeling","are you scared"]):return "mood"
 	if contains_any(s,["what are you doing","where are you going","what do you want","what's happening","did you see"]):return "activity"
@@ -89,12 +106,17 @@ static func variant(intent:String,base:int,pre:int,post:int)->String:
 static func variant_count()->int:
 	var unique:Dictionary={}
 	for intent in BANK:
+		if intent in ["pain","pain_followup","sad","comfort_reply","mood_ok","job","own_incident","concern","grief","comfort"]:
+			for line in BANK[intent]:unique[line]=true
+			continue
 		for base in range(BANK[intent].size()):
 			for pre in range(8):
 				for post in range(8):unique[variant(intent,base,pre,post)]=true
 	return unique.size()
 static func say(intent:String,rng:RandomNumberGenerator,last:String="",intense:bool=false)->String:
 	var lines:Array=BANK.get(intent,BANK.unknown);var base:int=rng.randi_range(0,lines.size()-1)
+	if intent in ["pain","pain_followup","sad","comfort_reply","mood_ok","job","own_incident","concern","grief","comfort"]:
+		return str(lines[(base+1)%lines.size()]) if str(lines[base])==last else str(lines[base])
 	var pre:int=rng.randi_range(1,7) if rng.randf()<(0.35 if intense else 0.22) else 0
 	var post:int=rng.randi_range(1,7) if rng.randf()<(0.28 if intense else 0.16) else 0
 	var line:String=variant(intent,base,pre,post)

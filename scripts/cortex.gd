@@ -22,6 +22,7 @@ var bubbles:Dictionary={}
 var clock:float=0.0
 var role_skills:Dictionary={}
 var save_at:float=0.0
+var learning_dirty:bool=false
 const LEARN_FILE="user://cortex_motor_learning.json"
 var scan:float=0.0
 func _init(owner)->void:
@@ -60,6 +61,7 @@ func speak(id:int,intent:String,custom:String="",force:bool=false)->void:
 	if intent!="pain" and clock<float(m.get("pain_speech_until",0.0)):return
 	if not force and clock<float(m.speech_at):return
 	var line:String=custom if not custom.is_empty() else Language.say(intent,brain.rng,str(m.last),float(m.fear)>.70)
+	if line==str(m.last) and not force:return
 	m.last=line;m.speech_at=clock+maxf(1.8,float(line.length())*.038);m["bubble_until"]=clock+clampf(2.4+line.length()*.045,3,8)
 	_history(m,str(m.name),line)
 	if selected==id:_refresh_history()
@@ -85,13 +87,17 @@ func hit(id:int,source:int,amount:float)->void:
 func danger(id:int,d:Dictionary)->void:
 	if not eligible(id) or d.is_empty():return
 	var m:Dictionary=mind(id);var direct:bool=bool(d.get("direct",false));var forced:bool=bool(d.get("forced",false));var source:int=int(d.get("source",-1))
+	if source==id:return
+	if not direct and social.active_participant(id,source):return
 	var key:String="%s:%s:%s"%[source,direct,forced]
 	if key==m.danger_key:return
 	m.danger_key=key;m.fear=maxf(float(m.fear),float(d.get("pressure",.35)));m.topic="danger"
 	if direct:
 		if source==sandbox.hero:m.trust=maxf(-1,float(m.trust)-.15)
 		_remember(m,"Someone threatened me" if source!=sandbox.hero else "You threatened me")
-	speak(id,"panic" if forced or float(m.fear)>.82 else "threat" if direct else "sound","",forced or direct)
+	if direct and not forced and social.active_participant(id,source):
+		speak(id,"threat",Language.say("own_incident",brain.rng,str(m.last)),true)
+	else:speak(id,"panic" if forced or float(m.fear)>.82 else "threat" if direct else "sound","",forced or direct)
 func observe(dt:float)->void:
 	clock+=dt;scan+=dt
 	if scan<.25:return
@@ -100,7 +106,10 @@ func observe(dt:float)->void:
 		save_at=clock+20.0;save_learning()
 	if not sandbox.ai_enabled:return
 	social.tick()
-	for id in sandbox.brains:
+	var local_ids:Array=[]
+	for candidate in sandbox.brains:
+		if eligible(candidate):local_ids.append(candidate)
+	for id in local_ids:
 		if not eligible(id):continue
 		var m:Dictionary=mind(id);var b:Dictionary=sandbox.brains[id]
 		m.fear=maxf(float(b.get("fear",0)),float(m.fear)-.012);m.anger=maxf(0,float(m.anger)-.009)
@@ -110,14 +119,16 @@ func observe(dt:float)->void:
 			m.danger_key=""
 			if float(m.fear)>.6:speak(id,"relief")
 		m["sadness"]=maxf(0.0,float(m.get("sadness",0))-.002)
-		m["pain"]=maxf(0.0,float(m.get("pain",0.0))-.025)
+		social.update_pain(id,m)
 		if clock>=float(m.next_social) and clock>=float(m.until) and not brain.blocked(id) and not brain.actions.has(id):
 			m.next_social=clock+brain.rng.randf_range(18,42)
 			var started:bool=false
-			for other in sandbox.brains:
-				if other==id or not eligible(other):continue
-				if host.runtime.center(id).distance_squared_to(host.runtime.center(other))>3.2:continue
-				if not sandbox._visible(host.runtime.center(id),host.runtime.center(other)):continue
+			var own:Vector3=sandbox.sense_center(id)
+			for other in local_ids:
+				if other==id:continue
+				var at:Vector3=sandbox.sense_center(other)
+				if own.distance_squared_to(at)>3.2:continue
+				if not sandbox._visible(own,at):continue
 				if social.begin(id,other):started=true;break
 			if not started:social.alone(id)
 	perception.scan()
@@ -180,15 +191,16 @@ func motor_result(id:int,kind:String,success:bool)->void:
 	var m:Dictionary=mind(id);var skills:Dictionary=m.skill;skills[kind]=lerpf(float(skills.get(kind,.5)),1.0 if success else 0.0,.22)
 	_remember(m,"%s: %s"%[kind,"worked" if success else "failed"])
 	var role:String=str(sandbox.roles.get(id,"Homer AI"));var shared:Dictionary=role_skills.get(role,{})
-	shared[kind]=lerpf(float(shared.get(kind,.5)),float(skills[kind]),.08);role_skills[role]=shared
+	shared[kind]=lerpf(float(shared.get(kind,.5)),float(skills[kind]),.08);role_skills[role]=shared;learning_dirty=true
 	if brain.rng.randf()<.55:speak(id,"success" if success else "failure")
 func skill(id:int,kind:String)->float:
 	var shared:Dictionary=role_skills.get(str(sandbox.roles.get(id,"Homer AI")),{})
 	return float(minds.get(id,{}).get("skill",{}).get(kind,shared.get(kind,.5)))
 func save_learning()->void:
-	if role_skills.is_empty():return
+	if role_skills.is_empty() or not learning_dirty:return
 	var f:=FileAccess.open(LEARN_FILE,FileAccess.WRITE)
-	if f!=null:f.store_string(JSON.stringify(role_skills))
+	if f!=null:
+		f.store_string(JSON.stringify(role_skills));learning_dirty=false
 func reply(id:int,text:String)->void:
 	if not eligible(id):return
 	var line:String=text.strip_edges().left(240)
@@ -212,7 +224,13 @@ func reply(id:int,text:String)->void:
 					if m.history[i][0]=="You":answer="You said: \""+str(m.history[i][1])+"\".";break
 			if answer.is_empty():answer="I remember. "+str(m.memory.back())+"." if not m.memory.is_empty() else "We've been talking. Nothing too unusual so far."
 		"name":answer="I'm "+str(m.name)+". Just doing my thing around here.";gesture="Nod"
-		"mood":answer="I'm still pretty shaken up." if float(m.fear)>.55 else "I'm a little annoyed, to be honest." if float(m.anger)>.4 else "I'm doing alright, thanks for asking.";gesture="Shrug"
+		"mood":
+			answer=Language.say("pain_followup",brain.rng,str(m.last)) if float(m.get("pain",0))>.25 else Language.say("sad",brain.rng,str(m.last)) if float(m.get("sadness",0))>.35 else "I'm still pretty shaken up." if float(m.fear)>.55 else "I'm a little annoyed, to be honest." if float(m.anger)>.4 else Language.say("mood_ok",brain.rng,str(m.last));gesture="Shrug"
+		"incident":
+			answer=social.account(id);gesture="Gesture"
+		"comfort":
+			m.trust=minf(1.0,float(m.trust)+.09);answer=Language.say("comfort_reply",brain.rng,str(m.last));gesture="Nod"
+		"job":answer="I'm a "+str(brain.living.role(id)).to_lower()+". "+Language.say("job",brain.rng,str(m.last));gesture="Gesture"
 		"activity":answer="Right now? "+str(sandbox.brains[id].get("state","Idle")).to_lower()+", mostly.";gesture="Gesture"
 		"relationship":answer="I don't really trust you after what happened." if float(m.trust)<-.3 else "You're growing on me." if float(m.trust)>.25 else "We don't know each other that well yet.";gesture="Shrug"
 		"followup":
@@ -332,7 +350,10 @@ func ui_tick()->void:
 				var box:=PanelContainer.new();box.mouse_filter=Control.MOUSE_FILTER_IGNORE;overlay.add_child(box)
 				var style:=StyleBoxFlat.new();style.bg_color=Color.WHITE;style.border_color=Color("aeb6c2");style.set_border_width_all(1);style.set_corner_radius_all(9);style.content_margin_left=9;style.content_margin_right=9;style.content_margin_top=6;style.content_margin_bottom=6;box.add_theme_stylebox_override("panel",style)
 				var label:=Label.new();label.mouse_filter=Control.MOUSE_FILTER_IGNORE;label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;label.custom_minimum_size.x=190;label.add_theme_font_size_override("font_size",14);label.add_theme_color_override("font_color",Color.BLACK);box.add_child(label);bubbles[id]=box
-			var bubble:PanelContainer=bubbles[id];var label:Label=bubble.get_child(0);label.text=str(m.last);bubble.reset_size();bubble.position=Vector2(clampf(pos.x-bubble.size.x*.5,0,maxf(0,overlay.size.x-bubble.size.x)),maxf(0,pos.y-bubble.size.y-16));bubble.show()
+			var bubble:PanelContainer=bubbles[id];var label:Label=bubble.get_child(0)
+			if label.text!=str(m.last):
+				label.text=str(m.last);bubble.reset_size()
+			bubble.position=Vector2(clampf(pos.x-bubble.size.x*.5,0,maxf(0,overlay.size.x-bubble.size.x)),maxf(0,pos.y-bubble.size.y-16));bubble.show()
 		elif bubbles.has(id):bubbles[id].hide()
 	button.visible=nearby>=0 and not active()
 	if button.visible:
