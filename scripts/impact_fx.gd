@@ -8,7 +8,7 @@ const POLY_POOL_LIFE := 180.0
 const MAX_WOUNDS := 48
 const JET_DURATION := 0.62
 const RUNOFF_DURATION := 5.0
-const JET_LENGTH_MAX := 0.18
+const JET_LENGTH_MAX := 0.24
 const SIZE := 0.035
 const SPLAT := 0.3
 # Experimental: nominal 35 mm droplet produces a ~55 mm mark at normal incidence.
@@ -80,7 +80,7 @@ static func wound_profile(age:float)->Vector4:
 	var pressure:float=pow(maxf(0.0,1.0-t/JET_DURATION),2.2)
 	var runoff:float=1.0-smoothstep(JET_DURATION,RUNOFF_DURATION,t)
 	var slow:float=smoothstep(RUNOFF_DURATION,55.0,t)
-	return Vector4(pressure,lerpf(0.20,0.48,runoff),lerpf(0.36,0.90,slow),lerpf(0.05,0.10,runoff))
+	return Vector4(pressure,lerpf(0.28,0.82,runoff),lerpf(0.24,0.65,slow),lerpf(0.09,0.16,runoff))
 func _surface_drip(at:Vector3,dir:Vector3,count:int,speed:float=0.20,volume:float=0.06)->void:
 	if not enabled or count<=0:return
 	emit(at,dir,count)
@@ -184,8 +184,8 @@ func _drips(dt:float)->void:
 		var profile:Vector4=wound_profile(age)
 		profile.x=pow(maxf(0.0,1.0-age/duration),1.8)
 		if w.flow_next<=0.0:
-			w.flow_next=lerpf(0.28,0.72,smoothstep(JET_DURATION,RUNOFF_DURATION,age))
-			if age>RUNOFF_DURATION:w.flow_next=lerpf(0.72,1.10,smoothstep(RUNOFF_DURATION,35.0,age))
+			w.flow_next=lerpf(0.14,0.45,smoothstep(JET_DURATION,RUNOFF_DURATION,age))
+			if age>RUNOFF_DURATION:w.flow_next=lerpf(0.45,0.78,smoothstep(RUNOFF_DURATION,35.0,age))
 			surface_flow.start(node,w.part,node.to_global(w.local),profile.y)
 		w.jet=maxf(0.0,duration-age)
 		if w.next<=0.0:
@@ -193,8 +193,8 @@ func _drips(dt:float)->void:
 			var direction:Vector3=(node.global_basis*Vector3(w.dir)).normalized()
 			if direction.length_squared()<0.01:direction=Vector3.DOWN
 			if float(w.jet)>0.0:
-				w.next=lerpf(0.085,0.040,profile.x)
-				var count:int=clampi(ceili(lerpf(1.0,2.0,profile.x)*sqrt(power)),1,7)
+				w.next=lerpf(0.075,0.028,profile.x)
+				var count:int=clampi(ceili(lerpf(1.0,3.0,profile.x)*sqrt(power)),1,7)
 				var length:float=lerpf(0.024,JET_LENGTH_MAX*sqrt(power),profile.x)
 				emit(at+direction*(length*0.42),direction,count)
 				for k in range(maxi(0,drops.size()-count),drops.size()):

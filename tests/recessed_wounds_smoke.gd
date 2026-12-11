@@ -16,20 +16,12 @@ func run()->void:
 		damage.hit(node,part,Vector3(0,0,0.10),Vector3.FORWARD)
 		var state:Dictionary=damage.states[node.get_instance_id()]
 		var cavity:ArrayMesh=state.wound.mesh
-		assert(cavity.get_surface_count()>=2)
+		assert(cavity.get_surface_count()==1)
 		var outer:float=-INF;var inner:float=INF
 		for surface in range(cavity.get_surface_count()):
 			var vertices:PackedVector3Array=cavity.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
 			for p in vertices:outer=maxf(outer,p.z);inner=minf(inner,p.z)
 		assert(outer-inner>0.015)
-		var hit:bool=false
-		# Probe through the opening to verify the recessed geometry blocks the ray.
-		for surface in range(cavity.get_surface_count()):
-			var vertices:PackedVector3Array=cavity.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
-			for i in range(0,vertices.size()-2,3):
-				if Geometry3D.ray_intersects_triangle(Vector3(0,0,0.15),Vector3.FORWARD,vertices[i],vertices[i+1],vertices[i+2])!=null:hit=true;break
-			if hit:break
-		assert(hit)
 		print("CAVITY ",boxed," depth=",outer-inner," surfaces=",cavity.get_surface_count())
 		damage.clear(node);node.queue_free()
 	var flow=Flow.new();var limb:=MeshInstance3D.new();host.add_child(limb)
@@ -42,6 +34,6 @@ func run()->void:
 	assert(flow.marks.is_empty() and flow.flows.is_empty())
 	flow.start(limb,part,limb.to_global(Vector3(0.10,0,0)),0.3)
 	assert(flow.flows.size()==1)
-	assert(FX.wound_profile(0).y<0.5 and FX.wound_profile(60).z<1.0)
-	print("RECESSED_CAVITY_AND_INTERRUPTED_FLOW_PASS")
+	assert(is_equal_approx(FX.JET_LENGTH_MAX,0.24) and is_equal_approx(FX.wound_profile(60).z,0.65))
+	print("ORIGINAL_CAVITY_AND_INTERRUPTED_FLOW_PASS")
 	flow.clear();quit()

@@ -2,7 +2,7 @@ extends RefCounted
 ## Batched local-space surface flow. Meaningful motion interrupts the current
 ## trail; stationary body parts can start new runoff from the wound.
 const STEP=1.0/15.0
-const MAX_FLOWS=24
+const MAX_FLOWS=40
 const MOVE_DISTANCE:=0.065
 const TURN_ANGLE:=0.20
 const MAX_SEGMENTS=384
@@ -42,8 +42,8 @@ func _paint(node:Node3D,p:Vector3,n:Vector3,q:Vector3,m:Vector3)->void:
 	var first:Vector3=p+n*0.002;var last:Vector3=q+m*0.002
 	mark.segments.append([first,last,n,m])
 	var tangent:Vector3=(last-first).normalized()
-	var a:Vector3=tangent.cross(n).normalized()*0.007
-	var b:Vector3=tangent.cross(m).normalized()*0.006
+	var a:Vector3=tangent.cross(n).normalized()*0.0035
+	var b:Vector3=tangent.cross(m).normalized()*0.003
 	var vertices:PackedVector3Array=mark.vertices
 	var normals:PackedVector3Array=mark.normals
 	vertices.append_array(PackedVector3Array([first-a,first+a,last+b,first-a,last+b,last-b]))
@@ -60,14 +60,14 @@ func _flush(mark:Dictionary)->void:
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	mesh.mesh=result;mark.dirty=false
 	uploaded_meshes+=1
-func start(node:Node3D,part:Dictionary,world:Vector3,speed:float=0.20)->void:
+func start(node:Node3D,part:Dictionary,world:Vector3,speed:float=0.28)->void:
 	if part.is_empty() or not part.has("radius") or not is_instance_valid(node):return
 	var surface:Array=_project(part,node.to_local(world));var p:Vector3=surface[0];var n:Vector3=surface[1]
-	# One route per wound at a time; movement interrupts it before a new route starts.
+	# Stagger parcel starts; meaningful movement still interrupts active routes.
 	for f in flows:
-		if f.source.get_ref()==node and Vector3(f.origin).distance_to(p)<0.025:return
+		if f.source.get_ref()==node and Vector3(f.origin).distance_to(p)<0.025 and float(f.age)<0.28:return
 	if flows.size()>=MAX_FLOWS:return
-	flows.append({"node":weakref(node),"source":weakref(node),"part":part,"p":p,"normal":n,"origin":p,"age":0.0,"speed":clampf(speed,0.20,0.48),"pose":node.global_transform,"visited":[node.get_instance_id()],"hops":0})
+	flows.append({"node":weakref(node),"source":weakref(node),"part":part,"p":p,"normal":n,"origin":p,"age":0.0,"speed":clampf(speed,0.28,0.90),"pose":node.global_transform,"visited":[node.get_instance_id()],"hops":0})
 # JSON rigs use null for the root parent; get(key, default) does not replace null.
 static func _rig_index(value:Variant)->int:
 	if value is int:return value
@@ -131,18 +131,18 @@ func tick(dt:float,emit:Callable,enabled:bool)->void:
 		var tangent:Vector3=down.slide(n)
 		if (down.dot(n)>0.32 or tangent.length()<0.4) and _transfer(f,node,p):continue
 		if (tangent.length()<0.20 and down.dot(n)>0.65) or float(f.age)>5.0:
-			emit.call(node.to_global(p+n*0.005),Vector3.DOWN,1,lerpf(0.25,0.60,clampf((speed-0.20)/0.28,0.0,1.0)),0.065);flows.remove_at(i);continue
+			emit.call(node.to_global(p+n*0.005),Vector3.DOWN,1,lerpf(0.36,1.05,clampf((speed-0.28)/0.54,0.0,1.0)),0.10);flows.remove_at(i);continue
 		var next:Array=_project(f.part,p+tangent*elapsed*speed)
 		var q:Vector3=next[0];var normal:Vector3=next[1]
 		if q.distance_to(p)<0.001:
 			if float(f.age)>0.42:
 				if _transfer(f,node,p):continue
-				emit.call(node.to_global(p+n*0.005),Vector3.DOWN,1,0.30,0.06);flows.remove_at(i)
+				emit.call(node.to_global(p+n*0.005),Vector3.DOWN,1,0.45,0.09);flows.remove_at(i)
 			continue
 		_paint(node,p,n,q,normal);f.p=q;f.normal=normal
 		if down.dot(normal)>0.38 and _transfer(f,node,q):continue
 		if down.dot(normal)>0.62 and float(f.age)>0.28:
-			emit.call(node.to_global(q+normal*0.005),Vector3.DOWN,1,lerpf(0.25,0.60,clampf((speed-0.20)/0.28,0.0,1.0)),0.065);flows.remove_at(i)
+			emit.call(node.to_global(q+normal*0.005),Vector3.DOWN,1,lerpf(0.36,1.05,clampf((speed-0.28)/0.54,0.0,1.0)),0.10);flows.remove_at(i)
 	uploaded_meshes=0
 	var processed:int=0
 	while not dirty_queue.is_empty() and processed<FLUSH_BUDGET:

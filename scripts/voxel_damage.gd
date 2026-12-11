@@ -136,7 +136,7 @@ func hit(node:MeshInstance3D,part:Dictionary,at:Vector3,direction:Vector3,scale:
 		var remesh=preload("res://scripts/poly_voxel_surface.gd")
 		var skin_color:Color=node.material_override.albedo_color if node.material_override is StandardMaterial3D else Color.WHITE
 		var cavity:ArrayMesh=remesh.build(s,VOX,skin_color)
-		node.mesh=remesh.cut_skin(s,VOX,cavity)
+		node.mesh=remesh.cut_skin(s,VOX)
 		s["wound"].mesh=cavity
 		return {"exit":node.to_global(exit_local)} if has_exit and mode=="pierce" else {}
 	# The original retains undamaged smooth skin and removes triangles beside dug cells.

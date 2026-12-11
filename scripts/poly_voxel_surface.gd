@@ -19,7 +19,7 @@ static func build(state:Dictionary,voxel:float,skin_color:Color)->ArrayMesh:
 	var n:Vector3i=state.n;var lo:Vector3=state.lo
 	var alive:PackedByteArray=state.alive;var dug:PackedByteArray=state.dug
 	var surf:=SurfaceTool.new();surf.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Only visit cubes near the persistent changed-cell bounds.
+	# Restrict traversal to damaged cells without altering the original cavity.
 	var low:Vector3i=Vector3i(state.get("damage_min",Vector3i.ZERO))-Vector3i(2,2,2)
 	var high:Vector3i=Vector3i(state.get("damage_max",n))+Vector3i(2,2,2)
 	for z in range(maxi(-1,low.z),mini(n.z,high.z+1)):
@@ -27,11 +27,8 @@ static func build(state:Dictionary,voxel:float,skin_color:Color)->ArrayMesh:
 			for x in range(maxi(-1,low.x),mini(n.x,high.x+1)):
 				var origin:=Vector3i(x,y,z);var ids:Array[int]=[];var solid:Array[bool]=[];var p:Array[Vector3]=[];var count:int=0
 				for off in OFFSETS:
-					var c:Vector3i=origin+Vector3i(off);var k:int=_cell(c,n)
-					var sample:Vector3=lo+(Vector3(c)+Vector3.ONE*0.5)*voxel
-					# A hollow simulation core must not create visual holes.
-					var occupied:bool=k>=0 and dug[k]==0 and (alive[k]!=0 or _skin_depth(state,sample)>=0.0)
-					ids.append(k);solid.append(occupied);count+=int(occupied);p.append(sample)
+					var c:Vector3i=origin+Vector3i(off);var k:int=_cell(c,n);var occupied:bool=k>=0 and alive[k]!=0
+					ids.append(k);solid.append(occupied);count+=int(occupied);p.append(lo+(Vector3(c)+Vector3.ONE*0.5)*voxel)
 				if count==0 or count==8:continue
 				for tet in TETS:
 					var ins:Array[int]=[];var outs:Array[int]=[];var wound:bool=false
@@ -124,27 +121,24 @@ static func _removed(state:Dictionary,voxel:float,p:Vector3,normal:Vector3)->boo
 # Vertex records store position, original/interpolated normal, and UV.
 static func _mid(a:Array,b:Array)->Array:
 	return [(Vector3(a[0])+Vector3(b[0]))*0.5,(Vector3(a[1])+Vector3(b[1])).normalized(),(Vector2(a[2])+Vector2(b[2]))*0.5]
-static func _skin_triangle(surf:SurfaceTool,state:Dictionary,voxel:float,a:Array,b:Array,c:Array,depth:int,removed:Array=[])->void:
+static func _skin_triangle(surf:SurfaceTool,state:Dictionary,voxel:float,a:Array,b:Array,c:Array,depth:int)->void:
 	var p:Vector3=a[0];var q:Vector3=b[0];var r:Vector3=c[0]
 	if _near_damage(state,voxel,p,q,r):
 		var longest:float=maxf(p.distance_squared_to(q),maxf(q.distance_squared_to(r),r.distance_squared_to(p)))
 		if depth<8 and longest>voxel*voxel*0.45:
 			var ab:Array=_mid(a,b);var bc:Array=_mid(b,c);var ca:Array=_mid(c,a)
-			_skin_triangle(surf,state,voxel,a,ab,ca,depth+1,removed)
-			_skin_triangle(surf,state,voxel,ab,b,bc,depth+1,removed)
-			_skin_triangle(surf,state,voxel,ca,bc,c,depth+1,removed)
-			_skin_triangle(surf,state,voxel,ab,bc,ca,depth+1,removed)
+			_skin_triangle(surf,state,voxel,a,ab,ca,depth+1)
+			_skin_triangle(surf,state,voxel,ab,b,bc,depth+1)
+			_skin_triangle(surf,state,voxel,ca,bc,c,depth+1)
+			_skin_triangle(surf,state,voxel,ab,bc,ca,depth+1)
 			return
 		var normal:Vector3=(Vector3(a[1])+Vector3(b[1])+Vector3(c[1])).normalized()
-		if _removed(state,voxel,(p+q+r)/3.0,normal):
-			removed.append([a,b,c])
-			return
+		if _removed(state,voxel,(p+q+r)/3.0,normal):return
 	for vertex in [a,b,c]:
 		surf.set_normal(vertex[1]);surf.set_uv(vertex[2]);surf.add_vertex(vertex[0])
-static func cut_skin(state:Dictionary,voxel:float,backing:ArrayMesh=null)->ArrayMesh:
+static func cut_skin(state:Dictionary,voxel:float)->ArrayMesh:
 	var original:Mesh=state.original
 	var result:=ArrayMesh.new()
-	var removed:Array=[]
 	for surface in range(original.get_surface_count()):
 		var arrays:Array=original.surface_get_arrays(surface)
 		var vertices:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
@@ -159,55 +153,9 @@ static func cut_skin(state:Dictionary,voxel:float,backing:ArrayMesh=null)->Array
 			var normal:Vector3=(vertices[indices[i+2]]-vertices[indices[i]]).cross(vertices[indices[i+1]]-vertices[indices[i]]).normalized()
 			for k in [indices[i],indices[i+1],indices[i+2]]:
 				face.append([vertices[k],normals[k] if normals.size()==vertices.size() else normal,uv[k] if uv.size()==vertices.size() else Vector2.ZERO])
-			_skin_triangle(surf,state,voxel,face[0],face[1],face[2],0,removed)
+			_skin_triangle(surf,state,voxel,face[0],face[1],face[2],0)
 		var built:ArrayMesh=surf.commit()
 		if built!=null and built.get_surface_count()>0:
 			result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,built.surface_get_arrays(0))
 			result.surface_set_material(result.get_surface_count()-1,original.surface_get_material(surface))
-	if backing!=null and not removed.is_empty():_recessed_liner(state,voxel,removed,backing)
 	return result
-
-# The original 3D cavity is still rendered. A secondary recessed lining
-# covers any exposed empty core and joins the exact cut rim to its interior.
-# No surface spans the entrance at skin level.
-static func _rim_key(p:Vector3,voxel:float)->Vector3i:
-	return Vector3i((p/(voxel*0.025)).round())
-static func _edge_key(a:Vector3,b:Vector3,voxel:float)->String:
-	var ka:String=str(_rim_key(a,voxel));var kb:String=str(_rim_key(b,voxel))
-	return ka+"|"+kb if ka<kb else kb+"|"+ka
-static func _recessed_liner(state:Dictionary,voxel:float,removed:Array,backing:ArrayMesh)->void:
-	var surf:=SurfaceTool.new();surf.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var edges:Dictionary={}
-	# Keep the fallback farther inside than a normal one-cell surface cut,
-	# so the original faceted cavity remains visible in front of it.
-	var depth:float=clampf(float(state.radius)*0.65,voxel*1.35,voxel*3.8)
-	if state.boxed:
-		var ext:Vector3=state.ext;depth=minf(depth,minf(ext.x,minf(ext.y,ext.z))*0.8)
-	var color:=Color(0.36,0.035,0.045)
-	for face in removed:
-		var inner:Array[Vector3]=[]
-		for v in face:
-			var normal:Vector3=Vector3(v[1]).normalized()
-			inner.append(Vector3(v[0])-normal*depth)
-		var normal:Vector3=(Vector3(face[0][1])+Vector3(face[1][1])+Vector3(face[2][1])).normalized()
-		var center:Vector3=(inner[0]+inner[1]+inner[2])/3.0-normal*voxel*0.12
-		_triangle(surf,inner[0],inner[1],center,normal,color)
-		_triangle(surf,inner[1],inner[2],center,normal,color.lightened(0.04))
-		_triangle(surf,inner[2],inner[0],center,normal,color)
-		for i in range(3):
-			var j:int=(i+1)%3
-			var a:Vector3=face[i][0];var b:Vector3=face[j][0]
-			var key:String=_edge_key(a,b,voxel)
-			if edges.has(key):
-				edges[key][0]+=1
-			else:
-				edges[key]=[1,a,b,inner[i],inner[j],normal]
-	# Only unmatched rim edges receive walls. Interior facets meet below skin.
-	for row in edges.values():
-		if int(row[0])!=1:continue
-		var a:Vector3=row[1];var b:Vector3=row[2];var c:Vector3=row[4];var d:Vector3=row[3]
-		var n:Vector3=(b-a).cross(d-a).normalized()
-		_triangle(surf,a,b,c,n,Color(0.49,0.063,0.075))
-		_triangle(surf,a,c,d,n,color)
-	var mesh:ArrayMesh=surf.commit()
-	if mesh!=null and mesh.get_surface_count()>0:backing.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,mesh.surface_get_arrays(0))
