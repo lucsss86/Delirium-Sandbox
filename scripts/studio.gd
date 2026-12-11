@@ -1,5 +1,6 @@
 extends Node3D
 ## Godot displays native Delirium transforms. There are NO Godot rigid bodies for Homer.
+const PhysicalBinding = preload("res://scripts/physical_binding.gd")
 const ZUP := Quaternion(Vector3.RIGHT, -PI / 2.0)
 const MAX_AGENTS := 128
 const CityMap=preload("res://scripts/living_city.gd")
@@ -692,7 +693,6 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 	var pos := Vector3(0,0.015,0) if agents.is_empty() else Vector3(1.1 + float(agents.size()%12)*1.1,0.015,-0.7-float(agents.size()/12)*1.5)
 	if at.is_finite(): pos = at + Vector3.UP*0.015
 	var model:String=selected_model
-	const PhysicalBinding=preload("res://scripts/physical_binding.gd")
 	if role_internal in ["Mutated Homer","Distorted Homer"] and not (creator_mods.entries.has(model) and PhysicalBinding.enabled(creator_mods.entries[model])):model="Homer"
 	var id:int=-1
 	var custom_model:bool=creator_mods.entries.has(model) and creator_mods.entries[model].type=="character"

@@ -466,12 +466,12 @@ func _start_test()->void:
 	var exe:String=FileAccess.get_file_as_string("user://gta-exe-path.txt").strip_edges() if FileAccess.file_exists("user://gta-exe-path.txt") else ""
 	if not test_runtime.initialize_assets(profile,tasks,exe,numbers):_text("Native simulation initialization failed");test_runtime=null;return
 	if Binding.enabled(draft):
-		var ref:=Binding.reference(test_runtime,draft)
-		if ref.is_empty():_text("Physical edits need the updated SDK and bridge");test_runtime=null;return
+		var binding_reference:Dictionary=Binding.reference(test_runtime,draft)
+		if binding_reference.is_empty():_text("Physical edits need the updated SDK and bridge");test_runtime=null;return
 		test_id=Binding.spawn(test_runtime,draft,Vector3.ZERO,test_preset)
 		if test_id<0:_text("Bound native spawn failed");test_runtime=null;return
 		_build_pose()
-		test_bound=Binding.configure(pose_skeleton,model,ref,test_runtime.body_dimensions(test_id),test_runtime.part_frames(test_id))
+		test_bound=Binding.configure(pose_skeleton,model,binding_reference,test_runtime.body_dimensions(test_id),test_runtime.part_frames(test_id))
 		if test_bound.is_empty():_stop_test();_text("Physical skin binding failed");return
 		test_idle_bind=Author.bind_body_idle(test_runtime,test_id);test_idle_time=0.0
 		_text("Native physical binding running: "+test_preset);return

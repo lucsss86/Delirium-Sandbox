@@ -1,4 +1,5 @@
 extends "res://scripts/studio.gd"
+const Binding=preload("res://scripts/physical_binding.gd")
 var failures:int=0
 func _ready()->void:
 	super._ready();call_deferred("run_test")
@@ -83,7 +84,6 @@ func run_test()->void:
 		check(live_owned,"spawned sandbox actor uses native idle target")
 		running=false
 	# Physical binding uses the real native body and never changes existing legacy mod entries.
-	var Binding=preload("res://scripts/physical_binding.gd")
 	var bound:Dictionary=creator_mods.entries[copied].duplicate(true)
 	bound.id="test_physical_bound";bound.name="Bound smoke";bound.physical_binding=Binding.fresh()
 	check(runtime.has_method("spawn_bound") and runtime.has_method("soft_idle"),"new bridge methods present")

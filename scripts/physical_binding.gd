@@ -61,10 +61,10 @@ static func reference(rt,d:Dictionary)->Dictionary:
 	if f.size()!=147 or dims.size()!=63:return {}
 	return {"frames":f,"dims":dims}
 
-static func configure(skeleton:Skeleton3D,model:MeshInstance3D,ref:Dictionary,dims:PackedFloat32Array,frames:PackedFloat32Array)->Dictionary:
-	if ref.is_empty() or dims.size()!=63 or frames.size()!=147 or skeleton.get_bone_count()!=21:return {}
-	var old:PackedFloat32Array=ref.dims
-	var rest:PackedFloat32Array=ref.frames
+static func configure(skeleton:Skeleton3D,model:MeshInstance3D,binding_reference:Dictionary,dims:PackedFloat32Array,frames:PackedFloat32Array)->Dictionary:
+	if binding_reference.is_empty() or dims.size()!=63 or frames.size()!=147 or skeleton.get_bone_count()!=21:return {}
+	var old:PackedFloat32Array=binding_reference.dims
+	var rest:PackedFloat32Array=binding_reference.frames
 	var skin:=Skin.new()
 	var scales:Array[Vector3]=[]
 	for i in range(21):
