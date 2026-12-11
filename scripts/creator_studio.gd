@@ -3,6 +3,16 @@ extends Control
 const Mods=preload("res://scripts/creator_mods.gd")
 const Author=preload("res://scripts/creator_authoring.gd")
 const Binding=preload("res://scripts/physical_binding.gd")
+const Gizmo=preload("res://scripts/creator_transform_gizmo.gd")
+const Paint=preload("res://scripts/creator_surface_paint.gd")
+var binding_gizmo=Gizmo.new()
+var paint=Paint.new()
+var binding_toolbar: VBoxContainer
+var binding_buttons: Dictionary={}
+var brush_cursor:=Vector2.INF
+var show_vertex_dots:bool=false
+var show_painted_surface:bool=true
+var binding_rotation_ready:bool=false
 var test_bound:Dictionary={}
 var test_preset:String="Average"
 var mesh_selection:Dictionary={}
@@ -86,6 +96,16 @@ func open(studio,registry,type:String)->void:
 	var body:=HBoxContainer.new();body.size_flags_vertical=Control.SIZE_EXPAND_FILL;layout.add_child(body)
 	var left:=VBoxContainer.new();left.custom_minimum_size.x=126;body.add_child(left)
 	var lbl:=Label.new();lbl.text="HIERARCHY" if kind=="character" else "COLLIDERS";left.add_child(lbl)
+	binding_toolbar=VBoxContainer.new();left.add_child(binding_toolbar)
+	var tools_label:=Label.new();tools_label.text="TRANSFORM";binding_toolbar.add_child(tools_label)
+	var group:=ButtonGroup.new()
+	for tool in ["Move","Rotate","Resize"]:
+		var b:Button=_button(binding_toolbar,tool,_binding_tool.bind(tool))
+		b.toggle_mode=true;b.button_group=group;b.button_pressed=tool==binding_gizmo.tool;binding_buttons[tool]=b
+	binding_toolbar.hide()
+	binding_rotation_ready=host.runtime!=null and host.runtime.has_method("binding_rotation_support")
+	binding_buttons["Rotate"].disabled=not binding_rotation_ready
+	binding_buttons["Rotate"].tooltip_text="Rotate native collider on local X/Y/Z" if binding_rotation_ready else "Requires matching native rotation SDK and bridge"
 	list=ItemList.new();list.size_flags_vertical=Control.SIZE_EXPAND_FILL;left.add_child(list);list.item_selected.connect(_select)
 	var middle:=VBoxContainer.new();middle.size_flags_horizontal=Control.SIZE_EXPAND_FILL;body.add_child(middle)
 	var views:=HBoxContainer.new();middle.add_child(views)
@@ -102,9 +122,10 @@ func open(studio,registry,type:String)->void:
 	for i in range(-20,21):
 		var x:float=i*0.25;grid.surface_add_vertex(Vector3(x,0,-5));grid.surface_add_vertex(Vector3(x,0,5));grid.surface_add_vertex(Vector3(-5,0,x));grid.surface_add_vertex(Vector3(5,0,x))
 	grid.surface_end();grid_node=MeshInstance3D.new();grid_node.mesh=grid;stage.add_child(grid_node)
-	model=MeshInstance3D.new();stage.add_child(model)
+	model=MeshInstance3D.new();stage.add_child(model);paint.setup(stage)
 	ghost_reference=Node3D.new();stage.add_child(ghost_reference);ghost_fitted=Node3D.new();stage.add_child(ghost_fitted)
-	overlay=Control.new();frame.add_child(overlay);overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);overlay.mouse_filter=Control.MOUSE_FILTER_STOP;overlay.draw.connect(_draw_overlay);overlay.gui_input.connect(_viewport_input);overlay.resized.connect(overlay.queue_redraw)
+	overlay=Control.new();frame.add_child(overlay);overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);overlay.mouse_filter=Control.MOUSE_FILTER_STOP;overlay.draw.connect(_draw_overlay);overlay.gui_input.connect(_viewport_input);overlay.resized.connect(_viewport_resized)
+	overlay.mouse_exited.connect(func():brush_cursor=Vector2.INF;overlay.queue_redraw())
 	var scroll:=ScrollContainer.new();scroll.custom_minimum_size.x=185;scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;body.add_child(scroll)
 	details=VBoxContainer.new();details.size_flags_horizontal=Control.SIZE_EXPAND_FILL;scroll.add_child(details)
 	status=Label.new();status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;status.text="Import a self-contained GLB to begin. Drag joints or collision corners; drag empty space to orbit. Middle drag / two fingers to pan.";layout.add_child(status)
@@ -137,7 +158,7 @@ func _file_selected(path:String)->void:
 func load_bytes(buf:PackedByteArray,display_name:String)->bool:
 	_stop_test();var imported:Dictionary=mods.load_model(buf,kind)
 	if imported.is_empty():_text(mods.error);return false
-	data=imported;bytes=buf;history.clear();pose_points.clear();pose_twists.clear();mesh_selection.clear();mesh_surface=0;selected=0
+	data=imported;bytes=buf;paint.reset();history.clear();pose_points.clear();pose_twists.clear();mesh_selection.clear();mesh_surface=0;selected=0
 	_clear_ghost(ghost_fitted);show_fitted=false;_reference_ghost()
 	draft={"id":"mod_"+str(Time.get_ticks_usec())+"_"+str(randi()),"version":1,"type":kind,"name":display_name.substr(0,60)}
 	var bounds:AABB=data.bounds
@@ -147,7 +168,8 @@ func load_bytes(buf:PackedByteArray,display_name:String)->bool:
 	grid_node.position.y=bounds.position.y if kind=="object" else 0.0
 	model.mesh=mods.make_mesh(data);mode="Rig" if kind=="character" else "Collision";_update_visibility();_refresh();_camera();_text("Model imported. Edit the handles, then save or export the mod.");return true
 func _set_mode(tab:String)->void:
-	_stop_test();mode=tab
+	_stop_test();binding_gizmo.finish();mode=tab;brush_cursor=Vector2.INF
+	paint.invalidate_view()
 	if kind=="character" and not draft.is_empty() and mode in ["Pose","Idle"]:
 		_build_pose()
 		if mode=="Idle" and draft.get("idle",{}).has("a"):_load_idle("a")
@@ -155,6 +177,8 @@ func _set_mode(tab:String)->void:
 	if mode=="Body Binding" and not draft.is_empty() and Binding.enabled(draft):_fit_ghost()
 	_refresh();overlay.queue_redraw()
 func _refresh()->void:
+	if is_instance_valid(binding_toolbar):binding_toolbar.visible=kind=="character" and mode=="Body Binding" and Binding.enabled(draft)
+	_refresh_paint()
 	list.clear()
 	for child in details.get_children():details.remove_child(child);child.queue_free()
 	var heading:=Label.new();heading.text=mode.to_upper();details.add_child(heading)
@@ -198,12 +222,12 @@ func _note(message:String)->void:
 func _number(title:String,value:float,minv:float,maxv:float,call:Callable)->void:
 	var l:=Label.new();l.text=title;details.add_child(l)
 	var s:=SpinBox.new();s.min_value=minv;s.max_value=maxv;s.step=0.01;s.value=value;s.value_changed.connect(call);details.add_child(s)
-func _select(i:int)->void:selected=i;_refresh()
+func _select(i:int)->void:selected=i;paint.dirty=true;binding_gizmo.finish();_refresh()
 func _record()->void:
 	history.append({"draft":draft.duplicate(true),"pose":pose_points.duplicate(true),"twists":pose_twists.duplicate(),"rotations":pose_rotation_override.duplicate(true)});if history.size()>24:history.pop_front()
 func _undo()->void:
 	if history.is_empty():return
-	var h:Dictionary=history.pop_back();draft=h.draft;pose_points=h.pose;pose_twists=h.get("twists",[]);pose_rotation_override=h.get("rotations",[]);_clear_ghost(ghost_fitted);_update_pose();_refresh()
+	var h:Dictionary=history.pop_back();paint.dirty=true;draft=h.draft;pose_points=h.pose;pose_twists=h.get("twists",[]);pose_rotation_override=h.get("rotations",[]);_clear_ghost(ghost_fitted);_update_pose();_refresh()
 	if mode=="Body Binding" and Binding.enabled(draft):_fit_ghost()
 func _property(value:float,key:String)->void:
 	draft[key]=value
@@ -228,7 +252,7 @@ func _body_binding_tools()->void:
 	preset.item_selected.connect(func(i):test_preset=names[i])
 	details.add_child(preset)
 	_button(details,"Simulate selected body type",_binding_simulate)
-	_note("Drag green physical centres, or enter local offsets and width/length. Mesh weights stay in Mesh Rig. Average is the authored body; other types deform the same mesh. Refresh to inspect native colliders before saving.")
+	_note("Select a physical part, then drag the XYZ guides with Move, Rotate or Resize on the left. X/Z resize the round collider width; Y changes its length. Existing centre drag and numeric controls remain available. Mesh weights stay in Mesh Rig.")
 func _binding_simulate()->void:
 	_set_mode("Simulate");_start_test()
 func _binding_toggle(on:bool)->void:
@@ -236,14 +260,14 @@ func _binding_toggle(on:bool)->void:
 	if on:draft.physical_binding=Binding.fresh();_fit_ghost()
 	else:draft.erase("physical_binding");_clear_ghost(ghost_fitted)
 	_refresh()
-func _binding_edit(value:float,axis:int)->void:
-	_record()
+func _binding_edit(value:float,axis:int,record:bool=true)->void:
+	if record:_record()
 	var row:Array=draft.physical_binding.edits[selected]
 	var old:float=float(row[axis]);row[axis]=value
 	if ghost_fitted.get_child_count()==21:
 		var g:MeshInstance3D=ghost_fitted.get_child(selected)
 		if axis<3:
-			var delta:=Vector3.ZERO;delta[axis]=value-old;g.position+=g.quaternion*delta
+			var delta:=Vector3.ZERO;delta[axis]=value-old;g.position+=_binding_base_rotation(selected)*delta
 		elif g.mesh is CapsuleMesh:
 			var cap:CapsuleMesh=g.mesh
 			var half:float=maxf(0.0,cap.height*0.5-cap.radius)
@@ -257,7 +281,7 @@ func _binding_edit(value:float,axis:int)->void:
 			box.size*=Vector3(ratio,1,ratio) if axis==3 else Vector3(1,ratio,1)
 	overlay.queue_redraw()
 func _binding_reset()->void:
-	_record();draft.physical_binding.edits[selected]=Binding.DEFAULT.duplicate();_fit_ghost();_refresh()
+	_record();draft.physical_binding.edits[selected]=Binding.DEFAULT.duplicate();Binding.set_rotation(draft,selected,Quaternion.IDENTITY);_fit_ghost();_refresh()
 func _binding_joints(copy_mesh:bool)->void:
 	_record();draft.physical_binding.joints=draft.bones.duplicate(true) if copy_mesh else [];_fit_ghost();_refresh()
 func _set_axis(value:float,axis:int)->void:
@@ -307,11 +331,12 @@ func _move_point(i:int,p:Vector3)->void:
 		if not Binding.enabled(draft) or ghost_fitted.get_child_count()!=21:return
 		var ghost:Node3D=ghost_fitted.get_child(i)
 		var row:Array=draft.physical_binding.edits[i]
-		var delta:Vector3=ghost.quaternion.inverse()*(p-ghost.position)
+		var base:Quaternion=_binding_base_rotation(i)
+		var delta:Vector3=base.inverse()*(p-ghost.position)
 		var old:=Vector3(row[0],row[1],row[2])
 		var next:Vector3=(old+delta).clamp(Vector3.ONE*-0.5,Vector3.ONE*0.5)
 		for axis in range(3):row[axis]=next[axis]
-		ghost.position+=ghost.quaternion*(next-old)
+		ghost.position+=base*(next-old)
 		return
 	if _posing():pose_rotation_override.clear()
 	var points:Array=pose_points if _posing() else draft.bones
@@ -369,7 +394,7 @@ func _view(which:String)->void:
 		"3D":yaw=0.6;pitch=0.24
 	camera.projection=Camera3D.PROJECTION_PERSPECTIVE if which=="3D" else Camera3D.PROJECTION_ORTHOGONAL;_camera()
 func _camera()->void:
-	camera.position=focus+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(focus);camera.size=distance*0.82;overlay.queue_redraw()
+	camera.position=focus+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance;camera.look_at(focus);camera.size=distance*0.82;paint.invalidate_view();overlay.queue_redraw()
 func _project(p:Vector3)->Vector2:return camera.unproject_position(p)
 func _corners(b:Dictionary)->Array[Vector3]:
 	var out:Array[Vector3]=[];var c:=Mods.v(b.center);var h:=Mods.v(b.size)*0.5
@@ -378,11 +403,15 @@ func _corners(b:Dictionary)->Array[Vector3]:
 func _draw_overlay()->void:
 	if draft.is_empty() or mode=="Simulate":return
 	if kind=="character":
-		if mode=="Mesh Rig":_draw_mesh_selection()
+		if mode=="Mesh Rig" and show_vertex_dots:_draw_mesh_selection()
+		if mode=="Mesh Rig" and brush_enabled and brush_cursor.is_finite():
+			overlay.draw_arc(brush_cursor,brush_radius,0,TAU,40,Color(1,1,1,0.85),1.5,true)
 		for i in range(21):
 			var p:Vector3=_point(i);var s:=_project(p)
 			if i>0 and show_bones:overlay.draw_line(_project(_point(Mods.PARENTS[i])),s,Color("dab767"),2,true)
 			if show_joints:overlay.draw_circle(s,7 if i==selected else 4,Color("71d6ff") if i==selected else Color("f3cf80"))
+		if _gizmo_available():
+			_binding_guides();binding_gizmo.draw(overlay,get_theme_default_font())
 	else:
 		for j in range(draft.boxes.size()):
 			var cs:=_corners(draft.boxes[j]);var color:=Color("6ee7b1") if j==selected else Color("719eaa")
@@ -396,6 +425,14 @@ func _hit(pos:Vector2)->String:
 	if mode=="Mesh Rig":
 		if brush_enabled:_brush(pos);return "brush"
 		return "orbit"
+	if _gizmo_available():
+		_binding_guides()
+		var axis:int=binding_gizmo.hit(pos)
+		if axis>=0:
+			_record()
+			var row:Array=draft.physical_binding.edits[selected]
+			var value:float=float(row[axis] if binding_gizmo.tool=="Move" else row[4 if axis==1 else 3])
+			binding_gizmo.begin(camera,pos,axis,value,Binding.rotation(draft,selected));overlay.queue_redraw();return "binding_gizmo"
 	if kind=="object" and mode=="Collision":
 		var cs:=_corners(draft.boxes[selected])
 		for i in range(8):
@@ -405,7 +442,7 @@ func _hit(pos:Vector2)->String:
 		var d:float=_project(_point(i)).distance_to(pos)
 		if d<best:best=d;index=i
 	if index>=0:
-		selected=index;list.select(index);_record();return "joint"
+		selected=index;list.select(index);paint.dirty=true;_record();return "joint"
 	return "orbit"
 func _world_delta(pos:Vector2,old:Vector2,anchor:Vector3)->Vector3:
 	var depth:float=(anchor-camera.position).dot(-camera.global_basis.z)
@@ -415,7 +452,9 @@ func _drag(pos:Vector2,old:Vector2)->void:
 	if drag_kind=="orbit":yaw-=delta.x*0.009;pitch=clampf(pitch+delta.y*0.009,-1.55,1.55);_camera()
 	elif drag_kind=="pan":focus-=_world_delta(pos,old,focus);_camera()
 	elif drag_kind=="brush":
+		brush_cursor=pos
 		if Time.get_ticks_msec()-last_brush_ms>=25:_brush(pos)
+	elif drag_kind=="binding_gizmo":_drag_binding(pos,old)
 	elif drag_kind=="joint":var p:=_point(selected);_move_point(selected,p+_world_delta(pos,old,p));overlay.queue_redraw()
 	elif drag_kind.begins_with("corner:"):
 		var index:int=int(drag_kind.get_slice(":",1));var cs:=_corners(draft.boxes[selected]);var a:Vector3=cs[index^7];var b:Vector3=cs[index]+_world_delta(pos,old,cs[index]);draft.boxes[selected]={"center":Mods.arr((a+b)*0.5),"size":Mods.arr((a-b).abs().max(Vector3.ONE*0.02))};overlay.queue_redraw()
@@ -424,15 +463,17 @@ func _viewport_input(e:InputEvent)->void:
 		if e.button_index==MOUSE_BUTTON_WHEEL_UP:distance=maxf(0.35,distance*0.89);_camera()
 		elif e.button_index==MOUSE_BUTTON_WHEEL_DOWN:distance=minf(35,distance*1.12);_camera()
 		elif e.pressed:drag_kind=_hit(e.position) if e.button_index==MOUSE_BUTTON_LEFT else ("pan" if e.button_index==MOUSE_BUTTON_MIDDLE else "orbit");previous=e.position
-		else:drag_kind="";_refresh()
-	elif e is InputEventMouseMotion and e.device!=-1 and not drag_kind.is_empty():_drag(e.position,previous);previous=e.position
+		else:_end_drag()
+	elif e is InputEventMouseMotion and e.device!=-1:
+		if mode=="Mesh Rig":brush_cursor=e.position;overlay.queue_redraw()
+		if not drag_kind.is_empty():_drag(e.position,previous);previous=e.position
 	elif e is InputEventScreenTouch:
 		if e.pressed:
 			touch[e.index]=e.position
 			if touch.size()==1:drag_kind=_hit(e.position);previous=e.position
-			else:drag_kind="pan";previous_pinch=0
+			else:binding_gizmo.finish();drag_kind="pan";previous_pinch=0
 		else:
-			touch.erase(e.index);drag_kind="";previous_pinch=0;_refresh()
+			touch.erase(e.index);previous_pinch=0;_end_drag()
 	elif e is InputEventScreenDrag and touch.has(e.index):
 		var old:Vector2=touch[e.index];touch[e.index]=e.position
 		if touch.size()==1 and not drag_kind.is_empty():_drag(e.position,old)
@@ -521,7 +562,9 @@ func _toggle(label:String,enabled:bool,callback:Callable)->void:
 func _mesh_tools()->void:
 	var choice:=OptionButton.new();choice.custom_minimum_size.x=140
 	for i in range(data.surfaces.size()):choice.add_item(str(i+1)+". "+str(data.surfaces[i].get("name","Mesh")))
-	choice.clip_text=true;choice.select(mesh_surface);choice.item_selected.connect(func(i):mesh_surface=i;_refresh());details.add_child(choice)
+	choice.clip_text=true;choice.select(mesh_surface);choice.item_selected.connect(func(i):mesh_surface=i;paint.dirty=true;paint.invalidate_view();_refresh());details.add_child(choice)
+	_toggle("Painted surface highlight",show_painted_surface,func(on):show_painted_surface=on;_refresh_paint())
+	_toggle("Vertex dots (legacy)",show_vertex_dots,func(on):show_vertex_dots=on;overlay.queue_redraw())
 	_toggle("Brush selection",brush_enabled,func(on):brush_enabled=on)
 	_toggle("Erase selection",brush_erase,func(on):brush_erase=on)
 	_toggle("Select through",brush_through,func(on):brush_through=on)
@@ -535,27 +578,21 @@ func _mesh_tools()->void:
 	_button(details,"Restore auto weights",_assign_selection.bind(true))
 	_button(details,"Undo",_undo)
 	_button(details,"Preview deformation",_set_mode.bind("Pose"))
-	_note("Blue = selected vertices. Gold = assigned to this bone. Select a bone in the hierarchy, then paint or select a mesh piece. Influence 1 makes it rigid; lower values blend with auto weights. Right drag / disable brush to orbit.")
+	_note("Blue surface = selected area. Gold surface = assigned weight on this bone. Select a bone in the hierarchy, then paint or select a mesh piece. Influence 1 makes it rigid; lower values blend with auto weights. Right drag / disable brush to orbit.")
 func _selection_for(surface_index:int)->PackedByteArray:
 	var count:int=data.surfaces[surface_index].a[Mesh.ARRAY_VERTEX].size()
 	if not mesh_selection.has(surface_index):
 		var flags:=PackedByteArray();flags.resize(count);mesh_selection[surface_index]=flags
 	return mesh_selection[surface_index]
 func _brush(at:Vector2)->void:
-	last_brush_ms=Time.get_ticks_msec()
+	last_brush_ms=Time.get_ticks_msec();brush_cursor=at
+	paint.prepare(data,mesh_surface)
 	var pts:PackedVector3Array=data.surfaces[mesh_surface].a[Mesh.ARRAY_VERTEX]
-	var flags:=_selection_for(mesh_surface);var closest:float=INF
-	var hits:=PackedInt32Array();var depths:=PackedFloat32Array()
-	for i in range(pts.size()):
-		if camera.is_position_behind(pts[i]) or _project(pts[i]).distance_squared_to(at)>brush_radius*brush_radius:continue
-		var depth:float=(pts[i]-camera.position).dot(-camera.global_basis.z)
-		hits.append(i);depths.append(depth);closest=minf(closest,depth)
-	for i in range(hits.size()):
-		if brush_through or depths[i]<=closest+0.055:flags[hits[i]]=0 if brush_erase else 1
-	mesh_selection[mesh_surface]=flags;overlay.queue_redraw()
+	mesh_selection[mesh_surface]=paint.brush(camera,pts,at,brush_radius,_selection_for(mesh_surface),brush_erase,brush_through)
+	_refresh_paint();overlay.queue_redraw()
 func _select_surface()->void:
-	var flags:=_selection_for(mesh_surface);flags.fill(1);mesh_selection[mesh_surface]=flags;overlay.queue_redraw()
-func _clear_selection()->void:mesh_selection.clear();overlay.queue_redraw()
+	var flags:=_selection_for(mesh_surface);flags.fill(1);mesh_selection[mesh_surface]=flags;paint.dirty=true;_refresh_paint();overlay.queue_redraw()
+func _clear_selection()->void:mesh_selection.clear();paint.dirty=true;_refresh_paint();overlay.queue_redraw()
 func _select_connected()->void:
 	var a:Array=data.surfaces[mesh_surface].a;var flags:=_selection_for(mesh_surface)
 	var indices:PackedInt32Array=a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX]!=null else PackedInt32Array()
@@ -572,7 +609,7 @@ func _select_connected()->void:
 	if roots.is_empty():_text("Select at least one vertex first");return
 	for i in range(flags.size()):
 		if roots.has(_union_root(parent,i)):flags[i]=1
-	mesh_selection[mesh_surface]=flags;overlay.queue_redraw()
+	mesh_selection[mesh_surface]=flags;paint.dirty=true;_refresh_paint();overlay.queue_redraw()
 func _union_root(parent:PackedInt32Array,i:int)->int:
 	while parent[i]!=i:
 		parent[i]=parent[parent[i]];i=parent[i]
@@ -597,7 +634,7 @@ func _assign_selection(clear:bool)->void:
 				if cells.has(Vector3i((pts[i]/0.015).round())):
 					raw[i*2]=255 if clear else Mods.MIRROR[selected];raw[i*2+1]=255 if clear else roundi(assignment_strength*255.0);changed=true
 			if changed:maps[str(s)]=Marshalls.raw_to_base64(raw)
-	draft.mesh_weights=maps;_text("%d vertices %s"%[count,"restored to auto weights" if clear else "assigned to "+Mods.NAMES[selected]]);overlay.queue_redraw()
+	draft.mesh_weights=maps;paint.dirty=true;_refresh_paint();_text("%d vertices %s"%[count,"restored to auto weights" if clear else "assigned to "+Mods.NAMES[selected]]);overlay.queue_redraw()
 func _draw_mesh_selection()->void:
 	if mesh_surface>=data.surfaces.size():return
 	var pts:PackedVector3Array=data.surfaces[mesh_surface].a[Mesh.ARRAY_VERTEX];var flags:=_selection_for(mesh_surface);var raw:=Author.raw_weights(draft,mesh_surface,pts.size())
@@ -608,6 +645,57 @@ func _draw_mesh_selection()->void:
 		if raw[i*2]==selected:color=Color("f3cf80")
 		if flags[i]:color=Color("6cd5ff")
 		overlay.draw_circle(_project(pts[i]),2.0 if flags[i] or raw[i*2]==selected else 1.0,color)
+
+func _refresh_paint()->void:
+	if not is_instance_valid(paint.node):return
+	paint.node.visible=mode=="Mesh Rig" and show_painted_surface and show_mesh and not data.is_empty() and not draft.is_empty()
+	if not paint.node.visible:return
+	paint.prepare(data,mesh_surface)
+	if not paint.needs_update():return
+	var flags:PackedByteArray=_selection_for(mesh_surface)
+	var raw:PackedByteArray=Author.raw_weights(draft,mesh_surface,flags.size()) if paint.dirty else PackedByteArray()
+	paint.refresh_colors(flags,raw,selected)
+
+func _viewport_resized()->void:
+	paint.invalidate_view();overlay.queue_redraw()
+
+func _binding_tool(tool:String)->void:
+	if tool=="Rotate" and not binding_rotation_ready:return
+	binding_gizmo.finish();binding_gizmo.tool=tool;overlay.queue_redraw()
+
+func _gizmo_available()->bool:
+	return mode=="Body Binding" and Binding.enabled(draft) and ghost_fitted.get_child_count()==21
+
+func _binding_base_rotation(i:int)->Quaternion:
+	var g:Node3D=ghost_fitted.get_child(i)
+	return (g.quaternion*Binding.rotation(draft,i).inverse()).normalized()
+
+func _binding_guides()->void:
+	var g:Node3D=ghost_fitted.get_child(selected)
+	# Move uses the original offset coordinate system; rotate/resize follow the part.
+	var q:Quaternion=_binding_base_rotation(selected) if binding_gizmo.tool=="Move" else g.quaternion
+	binding_gizmo.refresh(camera,g.position,q)
+
+func _drag_binding(pos:Vector2,old:Vector2)->void:
+	if not _gizmo_available() or binding_gizmo.active<0:return
+	var axis:int=binding_gizmo.active
+	var g:Node3D=ghost_fitted.get_child(selected)
+	match binding_gizmo.tool:
+		"Move":
+			_binding_edit(clampf(binding_gizmo.start_value+binding_gizmo.linear_delta(camera,pos),-0.5,0.5),axis,false)
+		"Resize":
+			var slot:int=4 if axis==1 else 3
+			var value:float=binding_gizmo.start_value*(1.0+binding_gizmo.linear_delta(camera,pos)/maxf(binding_gizmo.size,0.025))
+			_binding_edit(clampf(value,0.35,2.5),slot,false)
+		"Rotate":
+			if not binding_rotation_ready:return
+			var base:Quaternion=_binding_base_rotation(selected)
+			var q:Quaternion=binding_gizmo.rotate_delta(camera,pos,old)
+			Binding.set_rotation(draft,selected,q);g.quaternion=(base*q).normalized()
+	overlay.queue_redraw()
+
+func _end_drag()->void:
+	binding_gizmo.finish();drag_kind="";_refresh()
 func _idle_tools()->void:
 	var p:Vector3=Mods.v(pose_points[selected])
 	for i in range(3):_number(["X","Y","Z"][i],p[i],-8,8,_set_axis.bind(i))
@@ -664,6 +752,7 @@ func _update_visibility()->void:
 	if is_instance_valid(model):model.visible=show_mesh
 	if is_instance_valid(ghost_reference):ghost_reference.visible=show_reference and mode!="Simulate"
 	if is_instance_valid(ghost_fitted):ghost_fitted.visible=show_fitted and mode!="Simulate"
+	_refresh_paint()
 func _clear_ghost(root:Node3D)->void:
 	if not is_instance_valid(root):return
 	for n in root.get_children():root.remove_child(n);n.queue_free()
