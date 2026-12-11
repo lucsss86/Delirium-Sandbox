@@ -1403,6 +1403,7 @@ func _physics_process(delta:float) -> void:
 	if is_instance_valid(drag_prop):
 		var force: Vector3 = ((drag_goal-drag_prop.global_position)*grab_spring-drag_prop.linear_velocity*grab_damping)*drag_prop.mass
 		drag_prop.apply_central_force(force.limit_length(drag_prop.mass*grab_max))
+		if sandbox!=null:sandbox.brain.cortex.perception.mark(drag_prop,sandbox.hero,"drag")
 	if not running and not single_step: return
 	if not sdk_animals.is_empty() and not _native_mass_supported():_sdk_prop_feedback()
 	accumulator = minf(accumulator+delta*speed,3.0/60.0) if running else 1.0/60.0
@@ -1474,6 +1475,7 @@ func _physics_process(delta:float) -> void:
 				if agents[id].get("native_fitted",false):sandbox.brain._custom_body_rise(id,1.0/60.0)
 		_sync_native_network()
 		var native_start:=Time.get_ticks_usec()
+		if sandbox!=null:sandbox.brain.cortex.perception.before_step()
 		var result: int = runtime.step()
 		native_us+=Time.get_ticks_usec()-native_start
 		if injuries!=null:injuries.after_step()
@@ -1483,6 +1485,7 @@ func _physics_process(delta:float) -> void:
 			_set_status("Native step failed: " + str(runtime.last_error()))
 			break
 		if session_mode==4 and skate!=null:skate.post_physics(1.0/60.0)
+		if sandbox!=null:sandbox.brain.cortex.perception.after_step()
 		_bounded_prop_contacts(1.0/60.0)
 		_sandbox_meat_tick(1.0/60.0)
 		accumulator -= 1.0/60.0
@@ -2218,6 +2221,7 @@ func _pick_pointer(from:Vector3,direction:Vector3) -> void:
 		var prop: RigidBody3D = object_hit["collider"]
 		if sandbox!=null:sandbox.selected_prop=prop;sandbox.selected_body=-1
 		if tool in ["Push","Shoot","Melee"]:
+			if sandbox!=null:sandbox.brain.cortex.perception.mark(prop,sandbox.hero,"push" if tool!="Shoot" else "shot")
 			if tool=="Shoot" and map_maker!=null:map_maker.range_hit(prop)
 			if tool=="Shoot" and sandbox!=null and weapon_idx>=0:sandbox.brain._prop_shot(prop,object_hit.position,direction*sandbox.weapon_power(weapon_idx))
 			else:prop.apply_central_impulse(direction*strength*0.35)

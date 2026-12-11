@@ -63,4 +63,50 @@ func run_test()->void:
 	check(c.minds.size()>0,"Cortex survives live physics")
 	check(c.role_skills.has("Civilian"),"motor skill generalizes to role")
 	selected=npc;_remove_homer();check(not c.minds.has(npc),"removed actor memory cleaned")
+	# Isolated scene for actual visual and contact perception.
+	running=false
+	for id in agents.keys():selected=id;_remove_homer()
+	c.clear();_clear_props()
+	hero=sandbox.spawn("Controlled Homer",Vector3(0,0,2))
+	npc=sandbox.spawn("Smart Civilian",Vector3(0,0,0))
+	witness=sandbox.spawn("Smart Civilian",Vector3(1,0,0))
+	var q=c.perception
+	c._ui();check(c.overlay.theme.get_color("font_color","Label")==Color.BLACK and c.overlay.theme.get_color("default_color","RichTextLabel")==Color.BLACK,"black Cortex text")
+	sandbox.equipped="Gun";weapon_idx=sandbox._find_weapon("pistol")
+	if weapon_idx<0:weapon_idx=0
+	sandbox.update_held_weapon(hero)
+	var gun:RigidBody3D=agents[hero].get("held_weapon_visual")
+	check(is_instance_valid(gun),"real held firearm created")
+	if is_instance_valid(gun):
+		var source:Vector3=q.eye(hero)-Vector3.UP*.25;var target:Vector3=runtime.center(npc)+Vector3.UP*.20
+		gun.global_transform=Transform3D(Basis.looking_at(Vector3.RIGHT),source)
+		b.player_aiming.erase(hero);q.scan()
+		check(str(c.mind(npc).get("weapon_notice",{}).get("stage",""))=="held","visible carried gun noticed")
+		gun.global_transform=Transform3D(Basis.looking_at((target-source).normalized()),source)
+		b.player_aiming[hero]=.5
+		check(q._aim_victim(hero,gun)==npc,"physical barrel ray resolves target")
+		q.scan()
+		check(str(c.mind(npc).get("weapon_notice",{}).get("stage",""))=="aimed_at_me","direct weapon notice escalates")
+		check(str(c.mind(witness).get("weapon_notice",{}).get("stage",""))=="aimed_at_other","bystander notices aiming at someone")
+		var wall:=StaticBody3D.new();var shape:=CollisionShape3D.new();var box:=BoxShape3D.new();box.size=Vector3(5,4,.25);shape.shape=box;wall.add_child(shape);add_child(wall);wall.global_position=Vector3(0,1,1)
+		await get_tree().physics_frame;await get_tree().physics_frame
+		check(not q.sees(npc,gun.global_position,gun),"wall blocks weapon perception")
+		wall.queue_free();await get_tree().process_frame
+		b.player_aiming.erase(hero);sandbox.equipped="Physgun";sandbox.update_held_weapon(hero)
+	_spawn_prop("Crate",Vector3(0,0,.8));var prop:RigidBody3D=props.back()
+	prop.global_position=runtime.center(npc)+Vector3(0,0,.75);prop.freeze=false;prop.sleeping=false
+	await get_tree().physics_frame
+	q.scan();check(c.mind(npc).has("object_notice"),"near object is noticed")
+	q.mark(prop,hero,"throw");check(q.known_source(npc,prop)==hero,"observed handler attribution")
+	prop.linear_velocity=Vector3(0,0,-6);q.scan()
+	check(bool(c.mind(npc).get("object_notice",{}).get("urgent",false)),"approaching object raises alarm")
+	# Test actual native contact and change in part velocity. No synthetic impact call.
+	for i in range(40):
+		if c.mind(npc).has("object_impact"):break
+		prop.global_position+=Vector3(0,0,-.045);prop.linear_velocity=Vector3(0,0,-6)
+		_sync_boxes();q.before_step();runtime.step();q.after_step();_bounded_prop_contacts(1.0/60.0)
+	check(c.mind(npc).has("object_impact"),"native contact registers actual object impact")
+	check(int(c.mind(npc).get("object_impact",{}).get("source",-1))==hero,"native contact retains observed source")
+	q.handled.clear();q.last_contacts.clear();q.impact(witness,prop,2.0,runtime.center(witness))
+	check(int(c.mind(witness).object_impact.source)==-1,"unwitnessed cause remains unknown")
 	print("RESULT ",failures," failures");get_tree().quit(1 if failures else 0)

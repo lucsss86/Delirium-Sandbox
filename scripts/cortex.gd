@@ -2,6 +2,8 @@ extends RefCounted
 ## Context, individual temperament, actual physical feedback and local dialogue UI.
 const Language=preload("res://scripts/cortex_language.gd")
 const Social=preload("res://scripts/cortex_social.gd")
+const Perception=preload("res://scripts/cortex_perception.gd")
+var perception
 var social
 var brain
 var host
@@ -23,7 +25,7 @@ var save_at:float=0.0
 const LEARN_FILE="user://cortex_motor_learning.json"
 var scan:float=0.0
 func _init(owner)->void:
-	brain=owner;host=owner.host;sandbox=owner.sandbox;social=Social.new(self)
+	brain=owner;host=owner.host;sandbox=owner.sandbox;social=Social.new(self);perception=Perception.new(self)
 	if FileAccess.file_exists(LEARN_FILE):
 		var data:Variant=JSON.parse_string(FileAccess.get_file_as_string(LEARN_FILE))
 		if data is Dictionary:role_skills=data
@@ -37,12 +39,12 @@ func mind(id:int)->Dictionary:
 		minds[id]={"name":names[r.randi_range(0,names.size()-1)],"courage":courage,"aggression":float(brain.living.profiles.get(id,{}).get("aggression",r.randf_range(.08,.88))),"patience":r.randf_range(.15,.95),"humor":r.randf(),"resilience":r.randf(),"flight":r.randf(),"facts":{},"trust":0.0,"fear":0.0,"anger":0.0,"hits":0,"memory":[],"history":[],"last":"","topic":"","player_name":"","target":-1,"target_identity":-1,"reaction":"","until":0.0,"speech_at":0.0,"danger_key":"","next_social":clock+r.randf_range(12,30),"skill":{},"request":"","request_until":0.0}
 	return minds[id]
 func forget(id:int)->void:
-	social.forget(id);minds.erase(id)
+	social.forget(id);perception.forget(id);minds.erase(id)
 	if bubbles.has(id):bubbles[id].queue_free();bubbles.erase(id)
 	if selected==id:close()
 	if nearby==id:nearby=-1
 func clear()->void:
-	social.clear();save_learning();close();minds.clear();nearby=-1
+	social.clear();perception.clear();save_learning();close();minds.clear();nearby=-1
 	for node in bubbles.values():node.queue_free()
 	bubbles.clear();clock=0.0;scan=0.0;save_at=0.0
 	if is_instance_valid(button):button.hide()
@@ -116,6 +118,7 @@ func observe(dt:float)->void:
 				if not sandbox._visible(host.runtime.center(id),host.runtime.center(other)):continue
 				if social.begin(id,other):started=true;break
 			if not started:social.alone(id)
+	perception.scan()
 
 func decide(id:int,b:Dictionary,p:Vector3)->bool:
 	if not minds.has(id):return false
@@ -139,6 +142,7 @@ func decide(id:int,b:Dictionary,p:Vector3)->bool:
 			"tank":
 				b.state="Standing my ground"
 		return true
+	if perception.decide(id,b,p):return true
 	if clock>=float(m.request_until):m.request="";b.erase("cortex_prop_request")
 	if m.request=="":return false
 	var hero:int=sandbox.hero
@@ -230,9 +234,27 @@ func reply(id:int,text:String)->void:
 	else:m["chat_until"]=clock+8.0
 func chatting(id:int)->bool:
 	return selected==id and minds.has(id) and clock<float(minds[id].get("chat_until",0)) and clock>=float(minds[id].until) and str(minds[id].request)==""
+func _light_theme()->Theme:
+	var t:=Theme.new()
+	var light:=StyleBoxFlat.new();light.bg_color=Color("f6f7fa");light.border_color=Color("aeb6c2");light.set_border_width_all(1);light.set_corner_radius_all(7);light.content_margin_left=9;light.content_margin_right=9;light.content_margin_top=6;light.content_margin_bottom=6
+	var hover:StyleBoxFlat=light.duplicate();hover.bg_color=Color("e0e8f3")
+	var pressed:StyleBoxFlat=light.duplicate();pressed.bg_color=Color("c9d7e9")
+	for kind in ["Button","OptionButton","LineEdit"]:
+		for color in ["font_color","font_hover_color","font_pressed_color","font_focus_color","font_hover_pressed_color"]:t.set_color(color,kind,Color.BLACK)
+		t.set_color("font_disabled_color",kind,Color("6b7280"))
+		for state in ["normal","read_only"]:t.set_stylebox(state,kind,light)
+		t.set_stylebox("hover",kind,hover);t.set_stylebox("pressed",kind,pressed);t.set_stylebox("focus",kind,pressed)
+		t.set_stylebox("disabled",kind,light)
+	t.set_color("font_color","Label",Color.BLACK);t.set_color("default_color","RichTextLabel",Color.BLACK)
+	t.set_color("font_placeholder_color","LineEdit",Color("4b5563"));t.set_color("caret_color","LineEdit",Color.BLACK)
+	t.set_color("font_selected_color","LineEdit",Color.BLACK);t.set_color("selection_color","LineEdit",Color("bcd0e9"))
+	for color in ["font_color","font_hover_color","font_accelerator_color"]:t.set_color(color,"PopupMenu",Color.BLACK)
+	t.set_color("font_disabled_color","PopupMenu",Color("6b7280"));t.set_stylebox("panel","PopupMenu",light);t.set_stylebox("hover","PopupMenu",hover)
+	t.set_stylebox("panel","PanelContainer",light)
+	return t
 func _ui()->void:
 	if is_instance_valid(overlay) or not is_instance_valid(host.render_image):return
-	overlay=Control.new();overlay.name="CortexDialogue";overlay.mouse_filter=Control.MOUSE_FILTER_IGNORE;host.render_image.add_child(overlay);overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);overlay.z_index=10
+	overlay=Control.new();overlay.name="CortexDialogue";overlay.mouse_filter=Control.MOUSE_FILTER_IGNORE;host.render_image.add_child(overlay);overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);overlay.z_index=10;overlay.theme=_light_theme()
 	button=Button.new();button.text="Interact  [E]";button.custom_minimum_size=Vector2(116,38);overlay.add_child(button);button.hide();button.pressed.connect(func():open(nearby))
 	panel=PanelContainer.new();panel.custom_minimum_size=Vector2(320,290);overlay.add_child(panel);panel.hide()
 	var v:=VBoxContainer.new();panel.add_child(v)
@@ -306,8 +328,8 @@ func ui_tick()->void:
 			bubble_count+=1
 			if not bubbles.has(id):
 				var box:=PanelContainer.new();box.mouse_filter=Control.MOUSE_FILTER_IGNORE;overlay.add_child(box)
-				var style:=StyleBoxFlat.new();style.bg_color=Color(.055,.075,.11,.93);style.border_color=Color(.7,.8,.95,.65);style.set_border_width_all(1);style.set_corner_radius_all(9);style.content_margin_left=9;style.content_margin_right=9;style.content_margin_top=6;style.content_margin_bottom=6;box.add_theme_stylebox_override("panel",style)
-				var label:=Label.new();label.mouse_filter=Control.MOUSE_FILTER_IGNORE;label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;label.custom_minimum_size.x=190;label.add_theme_font_size_override("font_size",14);box.add_child(label);bubbles[id]=box
+				var style:=StyleBoxFlat.new();style.bg_color=Color.WHITE;style.border_color=Color("aeb6c2");style.set_border_width_all(1);style.set_corner_radius_all(9);style.content_margin_left=9;style.content_margin_right=9;style.content_margin_top=6;style.content_margin_bottom=6;box.add_theme_stylebox_override("panel",style)
+				var label:=Label.new();label.mouse_filter=Control.MOUSE_FILTER_IGNORE;label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;label.custom_minimum_size.x=190;label.add_theme_font_size_override("font_size",14);label.add_theme_color_override("font_color",Color.BLACK);box.add_child(label);bubbles[id]=box
 			var bubble:PanelContainer=bubbles[id];var label:Label=bubble.get_child(0);label.text=str(m.last);bubble.reset_size();bubble.position=Vector2(clampf(pos.x-bubble.size.x*.5,0,maxf(0,overlay.size.x-bubble.size.x)),maxf(0,pos.y-bubble.size.y-16));bubble.show()
 		elif bubbles.has(id):bubbles[id].hide()
 	button.visible=nearby>=0 and not active()

@@ -1127,6 +1127,7 @@ func _shoot_ray(id:int,weapon:int,f:PackedFloat32Array,aim:Vector3=Vector3.ZERO)
 			if is_instance_valid(collider) and collider.has_meta("monster_spider"):
 				host.monsters.damage(int(collider.get_meta("monster_spider")),sandbox.weapon_damage(weapon),dir*sandbox.weapon_power(weapon))
 			if collider is RigidBody3D and not collider.freeze and not collider.has_meta("monster_spider"):
+				cortex.perception.mark(collider,id,"shot")
 				_prop_shot(collider,wall.position,dir*sandbox.weapon_power(weapon))
 			if collider is RigidBody3D:collider.set_meta("last_weapon_hit",host.face_clock)
 			if host.map_maker!=null:host.map_maker.range_hit(collider)

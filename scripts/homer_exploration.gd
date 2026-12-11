@@ -259,7 +259,7 @@ func act(id:int,a:Dictionary,f:PackedFloat32Array,dt:float)->void:
 			var drive:Vector3=(gap*18.0+Vector3.UP*0.65).limit_length(8.0)*minf(dt*60.0,1.0)
 			host.runtime.impulse(id,6,foot,drive)
 			if gap.length()<0.17:
-				var kick:Vector3=(dir+Vector3.UP*0.14)*minf(9.0,prop.mass*2.5);prop.apply_impulse(kick,point-center);host.runtime.impulse(id,6,foot,-kick);a["contact"]=true
+				var kick:Vector3=(dir+Vector3.UP*0.14)*minf(9.0,prop.mass*2.5);brain.cortex.perception.mark(prop,id,"kick");prop.apply_impulse(kick,point-center);host.runtime.impulse(id,6,foot,-kick);a["contact"]=true
 		return
 	var hand:int=int(a["hand"])
 	if host.runtime.is_severed(id,hand):hand=16 if hand==20 else 20;a["hand"]=hand
@@ -277,10 +277,10 @@ func act(id:int,a:Dictionary,f:PackedFloat32Array,dt:float)->void:
 	brain.gesture_drive(id,out,0.90,low*0.68,0.0,hand==16,hand==20)
 	if kind=="Push prop":
 		if at.distance_to(point)<0.16 and not a["contact"]:
-			var push:Vector3=dir*minf(prop.mass*0.9,14.0);prop.apply_impulse(push,point-center);host.runtime.impulse(id,hand,at,-push);a["contact"]=true
+			var push:Vector3=dir*minf(prop.mass*0.9,14.0);brain.cortex.perception.mark(prop,id,"push");prop.apply_impulse(push,point-center);host.runtime.impulse(id,hand,at,-push);a["contact"]=true
 	elif not a["contact"]:
 		if at.distance_to(point)<0.14:a["contact"]=true;a["anchor"]=local;a["lift_until"]=brain.time+1.35
 	else:
 		if brain.time>float(a["lift_until"]) or point.distance_to(at)>0.48:brain.finish(id);return
 		var spring:Vector3=((at-point)*260.0+(goal-point)*80.0-prop.linear_velocity*22.0+Vector3.UP*prop.mass*9.8).limit_length(220.0)*dt
-		prop.apply_impulse(spring,point-center);host.runtime.impulse(id,hand,at,-spring)
+		brain.cortex.perception.mark(prop,id,"lift");prop.apply_impulse(spring,point-center);host.runtime.impulse(id,hand,at,-spring)

@@ -704,7 +704,7 @@ func throw_held()->void:
 	var direction:Vector3=-studio.cam.global_basis.z
 	if is_instance_valid(studio.drag_prop):
 		var prop:RigidBody3D=studio.drag_prop
-		studio._end_pointer();prop.apply_central_impulse(direction*prop.mass*5.0)
+		brain.cortex.perception.mark(prop,hero,"throw");studio._end_pointer();prop.apply_central_impulse(direction*prop.mass*5.0)
 	elif studio.drag_id>=0:
 		var id:int=studio.drag_id;var part:int=studio.drag_part;var pos:Vector3=studio.drag_goal
 		studio._end_pointer();studio.runtime.impulse(id,part,pos,direction*studio.strength*1.5)
