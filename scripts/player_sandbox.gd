@@ -122,7 +122,7 @@ func spawn(role:String,at:Vector3=Vector3.INF,body:String="Average",team:int=0,c
 	var position:Vector3=studio.runtime.center(id)
 	brains[id]={"state":"Idle","goal":position,"timer":rng.randf_range(0.1,1.5),"target":-1,"move":Vector2.ZERO,"heading":0.0,"alert":0.0,"last_seen":position,"home":position}
 	brain.register(id)
-	if smart:brain.living.register(id,role)
+	if smart or role in ["Criminal","Terrorist","Bomber"]:brain.living.register(id,role)
 	if quiet_variant:
 		brain.living.profiles[id]["quiet_variant"]=true
 		brain.living.profiles[id].aggression=maxf(.72,float(brain.living.profiles[id].aggression))

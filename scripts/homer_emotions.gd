@@ -37,7 +37,10 @@ func on_loss(id:int,victim:int,source:int,at:Vector3)->bool:
 	var empathy:float=float(temperament["empathy"])
 	if empathy+maxf(0.0,bond)*0.65<0.73 or float(temperament["courage"])<0.24:return false
 	var b:Dictionary=sandbox.brains[id]
-	b["grief"]={"victim":victim,"identity":brain.identities.get(victim,-1),"source":source,"phase":"Approach","until":brain.time+brain.rng.randf_range(12.0,20.0),"started":brain.time,"voice_at":brain.time,"drag":empathy>0.76 and float(temperament["courage"])>0.58}
+	if int(b.get("grief",{}).get("victim",-1))==victim and int(b.grief.get("identity",-2))==int(brain.identities.get(victim,-1)):
+		b.erase("witness");return true
+	b.erase("aid");release(id)
+	b["grief"]={"victim":victim,"identity":brain.identities.get(victim,-1),"source":source,"phase":"Approach","until":brain.time+brain.rng.randf_range(12.0,20.0),"started":brain.time,"voice_at":brain.time,"drag":empathy>0.76 and float(temperament["courage"])>0.58,"denial":empathy+maxf(0.0,bond)*.65>1.0,"denial_done":false}
 	b["sadness"]=maxf(float(b.get("sadness",0.0)),0.85);b["move"]=Vector2.ZERO
 	b.erase("witness")
 	var seen:Dictionary=b.get("seen_bodies",{});seen[victim]=brain.identities.get(victim,-1);b["seen_bodies"]=seen
@@ -196,6 +199,8 @@ func _aid_decide(id:int,b:Dictionary,pos:Vector3)->bool:
 		var critical:bool=(brain.living.is_officer(id) or float(host.agents[victim]["health"])<80.0) and not host.runtime.is_severed(victim,10) and not host.runtime.is_severed(victim,12)
 		aid["phase"]="Pulse check" if critical else "Comfort"
 		brain._turn_toward(id,at);brain.voice.speak(id,"sad",2)
+		if brain.cortex.social.companion(id,victim):brain.cortex.speak(id,"sound","Don't die on me, please... I'm here.",true)
+		else:brain.cortex.speak(id,"sound","Hey, are you alright?",true)
 	aid_claims[victim]=id
 	b["state"]="Checking pulse" if aid["phase"]=="Pulse check" else "Helping injured Homer"
 	if aid["phase"]=="Pulse check" and brain.time-float(aid.started)>2.0 and not aid.get("reported",false):
@@ -230,6 +235,58 @@ func _aid_pose(id:int,dt:float,b:Dictionary)->bool:
 	brain._arm_pose(out,f,18,target+side*(.035 if aid["phase"]=="Pulse check" else offset)+Vector3.UP*(.04 if aid["phase"]=="Pulse check" else .12+wave),side-Vector3.UP)
 	if brain.gesture_drive(id,out,0.85,0.25*blend,0.0)>=0:owned[id]=true
 	return true
+# A helper may approach a grieving NPC and gently guide them away. The
+# contact is physical and aborts on interruption; it never alters a casualty.
+func _comfort_decide(id:int,b:Dictionary,pos:Vector3)->bool:
+	if not brain.witness_reactions or b.has("grief") or b.has("aid") or b.has("protect") or float(b.get("fear",0.0))>.70:return false
+	var c:Dictionary=b.get("comfort_pull",{})
+	if c.is_empty():
+		if brain.time<float(b.get("comfort_until",0.0)):return false
+		if not (brain.living.is_officer(id) or str(sandbox.roles.get(id,"")) in ["Cop","SWAT","Sheriff"] or float(brain._personality(id).empathy)>.65):return false
+		var closest:float=3.0;var peer:int=-1
+		for other in sandbox.brains:
+			if other==id or not sandbox._alive(other) or brain.hostile(id,other):continue
+			if str(sandbox.brains[other].get("grief",{}).get("phase",""))!="Denial":continue
+			var at:Vector3=host.runtime.center(other);var d:float=pos.distance_to(at)
+			if d<closest and sandbox._visible(pos+Vector3.UP*.25,at+Vector3.UP*.25):peer=other;closest=d
+		if peer<0:return false
+		c={"peer":peer,"identity":brain.identities.get(peer,-1),"until":brain.time+5.0,"phase":"Approach","started":brain.time};b["comfort_pull"]=c
+	var peer:int=int(c.peer)
+	if not sandbox._alive(peer) or brain.identities.get(peer,-2)!=c.identity or brain.time>=float(c.until) or str(sandbox.brains[peer].get("grief",{}).get("phase",""))!="Denial":
+		b.erase("comfort_pull");b["comfort_until"]=brain.time+6.0;release(id);return false
+	var at:Vector3=host.runtime.center(peer);var flat:=Vector3(at.x-pos.x,0,at.z-pos.z)
+	brain._look(id,at);b.run=false
+	if flat.length()>.85:
+		c.phase="Approach";b.state="Approaching grieving companion";brain._go(id,b,pos,Vector3(at.x,pos.y,at.z),false);return true
+	b.move=Vector2.ZERO;b.state="Comforting grieving companion"
+	if c.phase!="Reach":
+		c.phase="Reach";c.started=brain.time;brain._turn_toward(id,at)
+		brain.cortex.speak(id,"sound","They're already gone... Please stop. Come with me.",true)
+	return true
+func _comfort_pose(id:int,b:Dictionary,dt:float)->bool:
+	var c:Dictionary=b.get("comfort_pull",{})
+	if c.is_empty() or c.phase!="Reach" or brain.time>=float(c.until):return false
+	var peer:int=int(c.peer)
+	if not sandbox._alive(peer) or brain.identities.get(peer,-2)!=c.identity or host.runtime.is_severed(id,20) or host.recovery.shot_locked(peer) or host.recovery.frozen.has(peer) or host.drag_id==peer:return false
+	var g:Dictionary=sandbox.brains[peer].get("grief",{})
+	if g.get("phase","")!="Denial":return false
+	var f:PackedFloat32Array=host.runtime.part_frames(id);var tf:PackedFloat32Array=host.runtime.part_frames(peer)
+	if f.size()!=147 or tf.size()!=147:return false
+	var target:Vector3=brain._p(tf,18);var hand:Vector3=brain._p(f,20)
+	if host.runtime.is_severed(peer,18) or target.distance_to(brain._p(f,10))>1.5:return false
+	var out:PackedFloat32Array=f.duplicate();var side:Vector3=(brain._p(f,18)-brain._p(f,14)).normalized()
+	brain._arm_pose(out,f,18,target,side-Vector3.UP)
+	sandbox.player_tools.crouch_pose(id,out,f,.35,dt)
+	if brain.gesture_drive(id,out,.85,.25,0.0,false,true)>=0:owned[id]=true
+	if hand.distance_to(target)<.20:
+		var away:Vector3=brain._p(f,10)-target;away.y=0.0
+		var impulse:Vector3=away.normalized()*minf(3.0,away.length()*4.0)
+		host.runtime.impulse(peer,18,target,impulse);host.runtime.impulse(id,20,hand,-impulse)
+		g.phase="Farewell";g.started=brain.time;g.denial_done=true
+		brain.cortex.speak(peer,"sound","I... I don't want to leave them...",true)
+		brain.remember(peer,"Someone helped me let go",id,"sad",.55,target)
+		b.erase("comfort_pull");b["comfort_until"]=brain.time+6.0;release(id)
+	return true
 func decide(id:int,b:Dictionary,pos:Vector3)->bool:
 	# Decisions run on the existing staggered AI cadence.
 	if b.has("protect"):
@@ -256,6 +313,7 @@ func decide(id:int,b:Dictionary,pos:Vector3)->bool:
 			if not bool(x.get("covered",false)):
 				x["covered"]=true;brain.remember(id,"Reached companion shield",victim,"happy",0.65,person)
 		return true
+	if _comfort_decide(id,b,pos):return true
 	_discover(id,b,pos)
 	if _corpse_decide(id,b,pos):return true
 	if not b.has("grief"):
@@ -293,15 +351,26 @@ func decide(id:int,b:Dictionary,pos:Vector3)->bool:
 			brain._go(id,b,pos,Vector3(at.x,pos.y,at.z),false);return true
 		g["phase"]="Mourn";g["started"]=brain.time;b["move"]=Vector2.ZERO
 		brain.voice.speak(id,"sad",3);brain._turn_toward(id,at)
+		brain.cortex.speak(id,"sound","No... please, wake up...",true)
 	elif phase=="Mourn":
 		b["state"]="Crouching beside companion";b["move"]=Vector2.ZERO
 		if brain.time>float(g["voice_at"]):
 			brain.voice.speak(id,"sad",2);g["voice_at"]=brain.time+brain.rng.randf_range(2.0,4.0)
+		if bool(g.get("denial",false)) and not bool(g.get("denial_done",false)) and brain.time-float(g.started)>1.2 and not claimed.has(victim) and not host.runtime.is_severed(victim,10):
+			g.phase="Denial";g.started=brain.time;g.denial_done=true;claimed[victim]=id
+			brain.cortex.speak(id,"sound","No, no! Don't leave me, please...",true)
+			return true
 		if bool(g["drag"]) and brain.time-float(g["started"])>4.5 and not claimed.has(victim):
 			claimed[victim]=id;g["phase"]="ReachBody";g["started"]=brain.time
 			var away:Vector3=pos-at;away.y=0.0
 			if away.length()<0.05:away=Vector3.RIGHT
 			g["goal"]=pos+away.normalized()*2.2
+	elif phase=="Denial":
+		b.state="Kneeling beside companion";b.move=Vector2.ZERO;b.run=false
+		if brain.time>=float(g.voice_at):
+			g.voice_at=brain.time+3.0;brain.cortex.speak(id,"sound","Please... please wake up!",true);brain.voice.speak(id,"sad",3)
+		if brain.time-float(g.started)>7.0 or claimed.get(victim,-1)!=id or flat.length()>1.55:
+			release(id);g.phase="Farewell";g.started=brain.time
 	elif phase=="ReachBody":
 		b["state"]="Taking companion's hand";b["move"]=Vector2.ZERO
 		if brain.time-float(g["started"])>2.5 or claimed.get(victim,-1)!=id:
@@ -347,7 +416,9 @@ func tick(id:int,dt:float)->void:
 					brain.cortex.motor_result(id,"Protective shove",true)
 		if brain.gesture_drive(id,out,0.92)>=0:owned[id]=true
 		return
-	if b.has("danger_response"):release(id);return
+	var danger:Dictionary=b.get("danger_response",{})
+	if bool(danger.get("direct",false)) and brain.time<float(danger.get("until",0.0)):release(id);return
+	if _comfort_pose(id,b,dt):return
 	if _aid_pose(id,dt,b):return
 	if g.is_empty():release(id);return
 	var victim:int=int(g["victim"]);var phase:String=str(g["phase"])
@@ -358,6 +429,20 @@ func tick(id:int,dt:float)->void:
 	var out:PackedFloat32Array=f.duplicate();var target:Vector3=brain._p(tf,10)
 	var side:Vector3=(brain._p(f,18)-brain._p(f,14)).normalized()
 	var dt_phase:float=brain.time-float(g["started"])
+	if phase=="Denial":
+		if claimed.get(victim,-1)!=id or host.runtime.is_severed(victim,10):release(id);return
+		# Fictional expressive animation: lower to a knee and reach/press at the chest.
+		# No resuscitation logic, force applied to the body, or health changes.
+		var blend:float=smoothstep(0.0,1.2,dt_phase)
+		var front:Vector3=target-brain._p(f,0);front.y=0.0;front=front.normalized()
+		if front.length_squared()<.1:front=Vector3.FORWARD
+		sandbox.player_tools.crouch_pose(id,out,f,blend,dt,true)
+		brain.threats._kneel_targets(id,out,f,front,blend)
+		var reach:float=.10+.05*sin(dt_phase*3.0)
+		brain._arm_pose(out,f,18,target+side*.08+Vector3.UP*reach,side-Vector3.UP)
+		brain._arm_pose(out,f,14,target-side*.08+Vector3.UP*reach,-side-Vector3.UP)
+		if brain.gesture_drive(id,out,.92,.90*blend,0.0,true,true,.4)>=0:owned[id]=true
+		brain._look(id,target);return
 	if phase in ["ReachBody","Drag"]:
 		if claimed.get(victim,-1)!=id:return
 		var hand:Vector3=brain._p(f,20);var part:int=int(g.get("part",-1))

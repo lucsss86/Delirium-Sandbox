@@ -19,6 +19,26 @@ func role(id:int)->String:
 	if r in ["Bandit","Criminal","Terrorist","Bomber"]:return "bandit"
 	if r in ["Fighter","Fighter Homer","Berserk","Ninja","Swordsman","Lancer"]:return "fighter"
 	return "civilian"
+func shot_pain(id:int,source:int,amount:float)->void:
+	if not cortex.eligible(id) or amount<=0.0:return
+	var m:Dictionary=cortex.mind(id)
+	var distress:float=clampf(amount/35.0,.25,1.0)
+	m["pain"]=maxf(float(m.get("pain",0.0)),distress)
+	m.fear=minf(1.0,float(m.fear)+distress*.22)
+	m.topic="hurt"
+	var repeat:bool=cortex.clock<float(m.get("pain_repeat",0.0))
+	m["pain_speech_until"]=cortex.clock+1.5;m["pain_repeat"]=cortex.clock+.35
+	cortex._remember(m,"I was shot")
+	sandbox.brains[id]["pain_until"]=brain.time+3.5
+	forget(id)
+	if repeat:return
+	var lines:Array=["AGH! That hurts!","Ow! Oh God... it hurts!","AH! I've been hit!","Ngh... I can't...","Ow! Damn it, that hurts!"]
+	if float(m.resilience)>.70:lines=["Gah! I'm hit!","Ngh... I'm still here!","Ah, damn it!"]
+	cortex.speak(id,"pain",str(lines[brain.rng.randi_range(0,lines.size()-1)]),true)
+	brain.voice.speak(id,"pain",4)
+func companion(id:int,other:int)->bool:
+	if not host.agents.has(id) or not host.agents.has(other):return false
+	return brain.relation(id,other)>.28 or (int(host.agents[id].get("team",0))!=0 and host.agents[id].get("team",0)==host.agents[other].get("team",0))
 func witness(victim:int,source:int,point:Vector3,dead:bool=false)->void:
 	if not sandbox.ai_enabled or not brain.witness_reactions:return
 	for id in sandbox.brains:
@@ -34,19 +54,23 @@ func witness(victim:int,source:int,point:Vector3,dead:bool=false)->void:
 		m["incident"]={"victim":victim,"identity":brain.identities.get(victim,-1),"source":known,"dead":dead,"point":point,"until":cortex.clock+18.0};m.topic="witness"
 		cortex._remember(m,"I saw someone get shot" if not dead else "I saw someone fall and die")
 		var line:String
+		var bonded:bool=companion(id,victim) and not brain.hostile(id,victim)
 		match role(id):
 			"officer":line="Someone's down! I need assistance!" if dead else "Someone's been hit! Stay back!"
 			"bandit":line="Oh, hell. This is getting out of hand." if courage<.55 else "Damn. Keep your head down."
 			"fighter":line="Hey! Somebody's hurt!"
 			_:line="No... no, please be okay!" if empathy>.65 else ("OH MY GOD!" if courage<.35 else "Somebody help! He's been hit!")
+		if bonded and empathy>.38:
+			var lines:Array=["No, no... why you?", "Please... don't leave me!", "No! This can't be happening!", "Oh no... please wake up!"] if dead else ["Oh no, no! You okay??", "Don't die on me, please!", "Hey! Stay with me, okay?", "Oh God! Are you hurt?!"]
+			line=str(lines[brain.rng.randi_range(0,lines.size()-1)])
 		cortex.speak(id,"sound",line,true);forget(id)
 		var b:Dictionary=sandbox.brains[id]
-		if not dead and empathy>.60 and courage>.52 and role(id)!="bandit" and not brain.hostile(id,victim) and not b.has("aid") and not b.has("protect"):
+		if not dead and (empathy>.60 or bonded) and courage>.35 and (role(id)!="bandit" or bonded) and not brain.hostile(id,victim) and not b.has("aid") and not b.has("protect"):
 			b["aid"]={"victim":victim,"identity":brain.identities.get(victim,-1),"until":brain.time+12.0,"phase":"Approach","started":brain.time,"voice_at":0.0}
-		if dead and empathy>.65 and role(id)!="bandit" and not brain.hostile(id,victim) and not b.has("grief"):
+		if dead and (empathy>.65 or bonded) and (role(id)!="bandit" or bonded) and not brain.hostile(id,victim) and not b.has("grief"):
 			brain.emotions.on_loss(id,victim,known,point)
 func _safe(id:int)->bool:
-	return cortex.eligible(id) and not brain.blocked(id) and (not brain.actions.has(id) or str(brain.actions[id].get("kind",""))=="Gesture") and not cortex.chatting(id) and not sandbox.brains[id].has("protect") and not sandbox.brains[id].has("grief") and not sandbox.brains[id].has("aid") and not sandbox.brains[id].has("danger_response") and float(cortex.mind(id).fear)<.72
+	return cortex.eligible(id) and not brain.blocked(id) and (not brain.actions.has(id) or str(brain.actions[id].get("kind",""))=="Gesture") and not cortex.chatting(id) and not sandbox.brains[id].has("protect") and not sandbox.brains[id].has("grief") and not sandbox.brains[id].has("aid") and not sandbox.brains[id].has("comfort_pull") and not sandbox.brains[id].has("danger_response") and float(cortex.mind(id).fear)<.72
 func _line(id:int,peer:int,topic:String,turn:int)->String:
 	var m:Dictionary=cortex.mind(id);var n:Dictionary=cortex.mind(peer)
 	if topic=="incident":

@@ -35,8 +35,10 @@ func register(id:int,role:String)->void:
 	var officer:bool=role in OFFICERS
 	var aggressive:bool=role in HOSTILES
 	var p:Dictionary={"role":role,"courage":clampf(r.randf_range(0.16,0.88)+(0.18 if officer else 0.0),0.05,0.98),"empathy":r.randf_range(0.18,0.94),"expressiveness":r.randf_range(0.22,0.95),"curiosity":r.randf_range(0.15,0.90),"sociability":r.randf_range(0.14,0.90),"aggression":r.randf_range(0.52,0.92) if aggressive else r.randf_range(0.02,0.36),"gait":r.randf_range(0.84,1.12),"skills":{},"goal":"","until":0.0,"next_social":brain.time+r.randf_range(1.5,4.0),"next_mischief":brain.time+r.randf_range(8.0,18.0),"next_perception":brain.time,"last_position":host.runtime.center(id),"last_health":float(host.agents[id].health),"last_sample":brain.time,"stuck":0.0,"incident":-1,"cover":Vector3.INF,"reported":[]}
-	if role=="Terrorist":
-		p.aggression=r.randf_range(.85,1.0);p.courage=r.randf_range(.75,.98)
+	if role in ["Terrorist","Bomber"]:
+		p.aggression=r.randf_range(.85,1.0);p.courage=r.randf_range(.70,.98)
+		p.next_mischief=brain.time+r.randf_range(1.0,3.0)
+	elif role=="Criminal":p.next_mischief=brain.time+r.randf_range(16.0,30.0)
 	profiles[id]=p
 	sandbox.brains[id]["temperament"]={"courage":p.courage,"empathy":p.empathy,"expressiveness":p.expressiveness}
 	host.agents[id]["smart_role"]=role
@@ -299,6 +301,25 @@ func melee_choice(id:int,target:int,b:Dictionary)->bool:
 	else:brain.attack(id,target,"Punch")
 	if not brain.actions.has(id):brain.attack(id,target,"Punch")
 	return brain.actions.has(id)
+# Abstract sandbox encounter frequencies, not a separate combat or targeting engine.
+static func conflict_profile(role_name:String)->Vector3:
+	match role_name:
+		"Terrorist","Bomber":return Vector3(2.0,5.0,.85)
+		"Criminal":return Vector3(20.0,42.0,.20)
+		_:return Vector3(12.0,24.0,.35)
+func _role_conflict(id:int,b:Dictionary,p:Vector3)->bool:
+	if not auto_incidents or not sandbox.ai_enabled or not brain._firearm(id):return false
+	var pr:Dictionary=profiles[id];var r:String=pr.role
+	if r not in ["Terrorist","Bomber","Criminal"] or brain.time<float(pr.get("next_role_conflict",0.0)):return false
+	if brain.threats.surrendering(id) or b.has("grief") or b.has("protect") or b.has("aid"):return false
+	var tune:Vector3=conflict_profile(r)
+	pr["next_role_conflict"]=brain.time+brain.rng.randf_range(tune.x,tune.y)
+	var other:int=_near_person(id,p,["Cop","SWAT","Sheriff"])
+	if other<0 or brain.rng.randf()>tune.z:return false
+	var challenge:bool=brain.rng.randf()<(.70 if r=="Criminal" else .20)
+	if not brain._gun(id,other,challenge):return false
+	_stop(b,"Armed encounter" if not challenge else "Threatening")
+	return true
 func decide(id:int,b:Dictionary,p:Vector3)->bool:
 	if not enabled or not has(id):return false
 	var pr:Dictionary=profiles[id];var r:String=pr.role
@@ -321,6 +342,8 @@ func decide(id:int,b:Dictionary,p:Vector3)->bool:
 		if brain._firearm(id):
 			if brain._gun(id,source,true):b.state="Officer raising weapon"
 		return true
+	if direct and sandbox._alive(source) and r in ["Terrorist","Bomber"] and role(source) in ["Cop","SWAT","Sheriff"] and brain._firearm(id) and not bool(threat.get("forced",false)):
+		threat.mode="Resist";_stop(b,"Armed encounter");brain._gun(id,source);return true
 	if direct and sandbox._alive(source) and r in HOSTILES and not is_officer(source):
 		var choice:String=str(pr.get("direct_choice",""))
 		if int(pr.get("direct_source",-1))!=source or brain.time>=float(pr.get("direct_until",0.0)):
@@ -346,6 +369,7 @@ func decide(id:int,b:Dictionary,p:Vector3)->bool:
 			_stop(b,"Armed encounter");brain._gun(id,source);return true
 	if direct and not is_officer(id) and r!="Civilian":return false
 	if danger and r=="Civilian" and civilian_reaction(id,b,pr,p,danger_point,direct,source):return true
+	if not direct and _role_conflict(id,b,p):return true
 	if is_officer(id):
 		var e:Dictionary=_event(id,p)
 		if not e.is_empty():
@@ -409,11 +433,16 @@ func decide(id:int,b:Dictionary,p:Vector3)->bool:
 	if r in HOSTILES:
 		# Low-stakes game mischief and fictional conflict, not a real-world crime planner.
 		if auto_incidents and brain.time>=float(pr.next_mischief):
-			pr.next_mischief=brain.time+brain.rng.randf_range(12.0,24.0)
+			var tune:Vector3=conflict_profile(r)
+			pr.next_mischief=brain.time+brain.rng.randf_range(tune.x,tune.y)
 			var other:int=_near_person(id,p,["Civilian","Homer AI","Homer"])
 			if other>=0 and float(pr.aggression)>0.65 and p.distance_to(host.runtime.center(other))<1.4:
 				_stop(b,"Argument")
 				var roll:float=brain.rng.randf()
+				if r in ["Terrorist","Bomber"] and brain._firearm(id) and roll<.75:
+					if brain._gun(id,other,true):b.state="Threatening";return true
+				if r=="Criminal" and roll>.20:
+					brain.gesture(id,"Gesture",other);return true
 				if roll<0.10 and begin_standoff(id,other):return true
 				if roll<0.22 and r in HOSTILES and brain._firearm(id):
 					brain._gun(id,other,true)

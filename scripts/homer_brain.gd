@@ -1141,9 +1141,10 @@ func _shoot_ray(id:int,weapon:int,f:PackedFloat32Array,aim:Vector3=Vector3.ZERO)
 		host._voxel_hit(victim,part,point,dir)
 		if host.injuries!=null:host.injuries.hit(victim,part,point,host.injuries.weapon_damage(sandbox.weapon_damage(weapon),sandbox.weapon_power(weapon)),true)
 		return true
-	cortex.social.witness(victim,id,point,false)
-	if host.monsters.relentless(victim) and host.monsters.bullet_hit(victim,part,point,dir,sandbox.weapon_damage(weapon),sandbox.weapon_power(weapon),id):return true
-	if _armed_light_hit(victim,id,weapon,part,point,dir):return true
+	if host.monsters.relentless(victim) and host.monsters.bullet_hit(victim,part,point,dir,sandbox.weapon_damage(weapon),sandbox.weapon_power(weapon),id):
+		cortex.social.shot_pain(victim,id,sandbox.weapon_damage(weapon));cortex.social.witness(victim,id,point,false);return true
+	if _armed_light_hit(victim,id,weapon,part,point,dir):
+		cortex.social.shot_pain(victim,id,sandbox.weapon_damage(weapon));cortex.social.witness(victim,id,point,false);return true
 	if actions.has(victim):
 		var prior:Dictionary=actions[victim]
 		if living.has(victim) and prior.kind in ["Gun aim","Threaten"]:
@@ -1162,6 +1163,8 @@ func _shoot_ray(id:int,weapon:int,f:PackedFloat32Array,aim:Vector3=Vector3.ZERO)
 		if host.runtime.weapon_shot(victim,weapon,part,point,dir,old)>=0:hp=0.0
 	else:hp=host.runtime.weapon_shot(victim,weapon,part,point,dir,old)
 	if hp>=0:
+		if hp>0.0:cortex.social.shot_pain(victim,id,maxf(0.0,old-hp))
+		cortex.social.witness(victim,id,point,hp<=0.0)
 		if host.injuries!=null:host.injuries.hit(victim,part,point,host.injuries.weapon_damage(maxf(0.0,old-hp),sandbox.weapon_power(weapon)),part!=12)
 		host.agents[victim]["health"]=hp;host.hit_marks[victim]={"point":point,"time":host.face_clock}
 		if sandbox.brains.has(victim):sandbox.brains[victim]["last_attacker"]=id;sandbox.brains[victim]["living_last_severe"]=true
@@ -1303,8 +1306,9 @@ func _decide(id:int)->void:
 	var danger:Dictionary=b.get("danger_response",{})
 	var live_threat:bool=bool(danger.get("direct",false)) and threats._valid_source(danger) and time<float(danger.get("until",0.0))
 	if not live_threat:
+		if not (living.has(id) and time<float(living.profiles[id].get("combat_until",0.0))) and emotions._comfort_decide(id,b,p):return
 		emotions._discover(id,b,p)
-		if (b.has("corpse") or b.has("grief")) and not (living.has(id) and (time<float(b.get("living_sound",{}).get("until",0.0)) or living.is_officer(id))):
+		if (b.has("corpse") or b.has("grief") or b.has("aid") or b.has("comfort_pull")) and not (living.has(id) and living.is_officer(id) and time<float(b.get("living_sound",{}).get("until",0.0))):
 			b.erase("danger_response")
 			if emotions.decide(id,b,p):return
 	if host.mechanisms!=null and host.mechanisms.ai_decide(id,self):return
@@ -1513,7 +1517,7 @@ func tick(dt:float,player_move:Vector2)->void:
 		var panic:bool=time<float(b.get("monster_panic_until",0.0))
 		var wants_run:bool=bool(b.get("run",false)) and (panic or not bool(b.get("run_exhausted",false)))
 		var authored:bool=false
-		var social_pose:bool=b.has("protect") or (b.has("grief") and str(b.grief.get("phase","")) not in ["","Approach"]) or (b.has("aid") and str(b.aid.get("phase","")) in ["Pulse check","Comfort"])
+		var social_pose:bool=b.has("protect") or b.has("comfort_pull") or (b.has("grief") and str(b.grief.get("phase","")) not in ["","Approach"]) or (b.has("aid") and str(b.aid.get("phase","")) in ["Pulse check","Comfort"])
 		if social_pose:living.motion.release(id)
 		if living.has(id):living.motion.release(id)
 		if social_pose:living.motion.clear_physical(id,false)

@@ -57,6 +57,7 @@ func _history(m:Dictionary,who:String,line:String)->void:
 func speak(id:int,intent:String,custom:String="",force:bool=false)->void:
 	if not eligible(id):return
 	var m:Dictionary=mind(id)
+	if intent!="pain" and clock<float(m.get("pain_speech_until",0.0)):return
 	if not force and clock<float(m.speech_at):return
 	var line:String=custom if not custom.is_empty() else Language.say(intent,brain.rng,str(m.last),float(m.fear)>.70)
 	m.last=line;m.speech_at=clock+maxf(1.8,float(line.length())*.038);m["bubble_until"]=clock+clampf(2.4+line.length()*.045,3,8)
@@ -109,6 +110,7 @@ func observe(dt:float)->void:
 			m.danger_key=""
 			if float(m.fear)>.6:speak(id,"relief")
 		m["sadness"]=maxf(0.0,float(m.get("sadness",0))-.002)
+		m["pain"]=maxf(0.0,float(m.get("pain",0.0))-.025)
 		if clock>=float(m.next_social) and clock>=float(m.until) and not brain.blocked(id) and not brain.actions.has(id):
 			m.next_social=clock+brain.rng.randf_range(18,42)
 			var started:bool=false
