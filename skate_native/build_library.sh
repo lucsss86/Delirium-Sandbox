@@ -16,6 +16,8 @@ if a not in s:
  i=s.index('[',s.index('members ='));s=s[:i+1]+a+', '+s[i+1:];p.write_text(s)
 PY
 cd "$SRC"
-cargo ndk -t arm64-v8a -p 26 -o "$DEST" build --release -p godot-skate
-test -f "$DEST/arm64-v8a/libdelirium_skate.so"
-printf '\nNative library: %s\n' "$DEST/arm64-v8a/libdelirium_skate.so"
+ABI="${3:-arm64-v8a}"
+case "$ABI" in arm64-v8a|armeabi-v7a) ;; *) echo "Unsupported ABI: $ABI" >&2; exit 2;; esac
+cargo ndk -t "$ABI" -p 26 -o "$DEST" build --release -p godot-skate
+test -f "$DEST/$ABI/libdelirium_skate.so"
+printf '\nNative library: %s\n' "$DEST/$ABI/libdelirium_skate.so"

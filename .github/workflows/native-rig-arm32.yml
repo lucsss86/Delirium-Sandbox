@@ -1,0 +1,76 @@
+name: Native fitted rig bridges and separate Android ARMv7
+on:
+  push:
+    branches: [native-rig-arm32]
+    paths: ['bridge/**','scripts/creator_*.gd','skate_native/**','bin/delirium_studio.gdextension','export_presets.cfg','.github/workflows/native-rig-arm32.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  existing-bridges:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y clang lld binutils
+      - run: |
+          bash bridge/build_linux.sh
+          bash bridge/build.sh
+          python bridge/build_windows.py
+          file bin/libdelirium_studio.so bin/linux/libdelirium_studio.so bin/windows/delirium_studio.dll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Native-rig-ARM64-Linux-Windows-bridges
+          path: |
+            bin/libdelirium_studio.so
+            bin/linux/libdelirium_studio.so
+            bin/windows/delirium_studio.dll
+          if-no-files-found: error
+  arm32:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: lucsss86/Open-Delirium-PlusPlus
+          ref: 9fad7865cc0d8466b19d651814cca374ec025046
+          path: sdk-src
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+          targets: armv7-linux-androideabi
+      - name: Prepare NDK
+        run: |
+          sdkmanager "ndk;27.3.13750724"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+          cargo install cargo-ndk --locked
+      - name: Build native 32-bit Euphoria solver
+        run: |
+          cd sdk-src
+          cargo ndk -t armeabi-v7a -p 26 -o ../sdk-output build --locked --release -p delirium-sdk --features hybrid
+          cd ..
+          mkdir -p bin/android32
+          cp sdk-output/armeabi-v7a/libdelirium_physics.so bin/android32/libdelirium_room.so
+      - name: Build native 32-bit Skate Session
+        run: |
+          bash skate_native/build_library.sh sdk-src skate-output armeabi-v7a
+          cp skate-output/armeabi-v7a/libdelirium_skate.so bin/android32/
+      - name: Link ARMv7 Godot bridge and validate ELF files
+        run: |
+          set -euo pipefail
+          TC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$TC/armv7a-linux-androideabi26-clang" -fPIC -O2 -ffreestanding -fno-stack-protector -fvisibility=hidden -Wall -Wextra -Werror -shared -Wl,-soname,libdelirium_studio.so -Wl,--no-undefined -Lbin/android32 -o bin/android32/libdelirium_studio.so bridge/bridge.c -l:libdelirium_room.so -ldl -lm
+          for lib in bin/android32/*.so; do
+            "$TC/llvm-readelf" -h "$lib" | grep 'Class:.*ELF32'
+            "$TC/llvm-readelf" -h "$lib" | grep 'Machine:.*ARM'
+            "$TC/llvm-strip" --strip-debug "$lib"
+          done
+          "$TC/llvm-readelf" -d bin/android32/libdelirium_studio.so
+          "$TC/llvm-nm" -D --defined-only bin/android32/libdelirium_room.so | grep ' nm_rig_create$'
+          "$TC/llvm-nm" -D --defined-only bin/android32/libdelirium_skate.so | grep ' skate_open$'
+          "$TC/llvm-nm" -D --defined-only bin/android32/libdelirium_studio.so | grep ' delirium_studio_init$'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Phoria-Android-ARMv7-native-libraries
+          path: bin/android32/*.so
+          if-no-files-found: error

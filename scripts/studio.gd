@@ -695,14 +695,17 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 	if role_internal in ["Mutated Homer","Distorted Homer"]:model="Homer"
 	var id:int=-1
 	var custom_model:bool=creator_mods.entries.has(model) and creator_mods.entries[model].type=="character"
+	var native_fitted:bool=false
 	if custom_model and creator_mods.resources(model).is_empty():_set_status("Custom character import failed");return
 	if model=="Wilma":
 		if not _load_wilma() or not runtime.has_method("spawn_character"):
 			_set_status("Wilma native rig unavailable — update the native bridge");return
 		id=runtime.spawn_character(pos,0.0,wilma_character_text,body,randi(),custom)
 	elif custom_model and body=="Average":
-		body="Custom";custom=creator_mods.physical_sizes(creator_mods.entries[model],rig)
-		id=runtime.spawn_body(pos,0.0,body,randi(),custom)
+		if not runtime.has_method("spawn_fitted"):
+			_set_status("Custom rigs require the updated native bridge");return
+		body="Custom";native_fitted=true
+		id=runtime.spawn_fitted(pos,creator_mods.native_joints(creator_mods.entries[model]),float(creator_mods.entries[model].get("weight",77)))
 	else:id=runtime.spawn(pos,0.0) if body=="Average" else runtime.spawn_body(pos,0.0,body,randi(),custom)
 	if id < 0:
 		_set_status("Spawn failed: " + str(runtime.last_error()))
@@ -746,7 +749,9 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 		nodes[part_index].set_meta("flow_part",actor_rig[part_index])
 	agents[id] = {"root":root,"nodes":nodes,"face":face.create(root) if face != null else [],"health":200.0,"body":body,"team":team,"rig":actor_rig,"custom":custom.duplicate()}
 	agents[id]["character_model"]=model
-	if custom_model:creator_mods.attach_character(self,id,model)
+	if custom_model:
+		agents[id]["native_fitted"]=native_fitted
+		creator_mods.attach_character(self,id,model)
 	if model=="Fred":fred_skin.apply(id)
 	elif model=="Wilma":
 		root.name="Wilma_%d"%id
@@ -822,7 +827,7 @@ func _update_homer(id:int) -> void:
 			nodes[i].transform = Transform3D(Basis(ZUP*q),Vector3(frames[j],frames[j+2],-frames[j+1]))
 			if nodes[i].has_meta("flow_cut") and not runtime.is_severed(id,i):nodes[i].remove_meta("flow_cut")
 		agents[id]["rendered_frames"]=frames
-		if agents[id].has("custom_skeleton"):creator_mods.update_character(agents[id])
+		if agents[id].has("custom_skeleton"):creator_mods.update_character(agents[id],runtime,id)
 	var blob:MeshInstance3D=agents[id].get("contact_shadow")
 	var shadow_due:bool=not agents[id].has("ao_frame") or Engine.get_physics_frames()-int(agents[id].get("ao_frame",0))>=(4 if OS.has_feature("mobile") else 2)
 	if is_instance_valid(blob) and shadow_due:

@@ -350,16 +350,14 @@ func _start_test()->void:
 	var numbers:String=FileAccess.get_file_as_string("res://assets/gtaiv/number_profiles/"+host.number_profile+".txt") if host.number_profile!="stock" else ""
 	var exe:String=FileAccess.get_file_as_string("user://gta-exe-path.txt").strip_edges() if FileAccess.file_exists("user://gta-exe-path.txt") else ""
 	if not test_runtime.initialize_assets(profile,tasks,exe,numbers):_text("Native simulation initialization failed");test_runtime=null;return
-	var native_rig:Array=JSON.parse_string(profile).build
-	test_id=test_runtime.spawn_body(Vector3.ZERO,0.0,"Custom",1,Mods.physical_sizes(draft,native_rig))
-	if test_id<0:_text("Native test spawn failed");test_runtime=null;return
-	_build_pose();test_bind.clear();var refs:Array=[]
-	var frames:PackedFloat32Array=test_runtime.part_frames(test_id)
-	if frames.size()!=147:_text("Native test returned invalid frames");_stop_test();return
-	for i in range(21):refs.append([frames[i*7],frames[i*7+2],-frames[i*7+1]])
-	for i in range(21):
-		var j:int=i*7;var native:Quaternion=Mods.ZUP*Quaternion(frames[j+3],frames[j+4],frames[j+5],frames[j+6]).normalized();test_bind.append(native.inverse()*Quaternion(Mods.direction(draft.bones,i),Mods.direction(refs,i)))
-	_text("Native Euphoria test running. Apply impulse to check the rig.")
+	if not test_runtime.has_method("spawn_fitted"):_text("Update native bridge for fitted rigs");test_runtime=null;return
+	var joints:=Mods.native_joints(draft)
+	var warnings:String=test_runtime.rig_validate(joints)
+	test_id=test_runtime.spawn_fitted(Vector3.ZERO,joints,float(draft.get("weight",77)))
+	if test_id<0:_text("Native fit failed: "+str(test_runtime.last_error()));test_runtime=null;return
+	_build_pose()
+	if not Mods.apply_native_pose(test_runtime,test_id,pose_skeleton,draft.bones):_text("Native retarget failed");_stop_test();return
+	_text("Native fitted Euphoria rig running." if warnings.is_empty() else "Native rig warnings: "+warnings)
 func _push_test()->void:
 	if is_instance_valid(test_body):test_body.apply_central_impulse(Vector3(2,1,0)*test_body.mass)
 	elif test_runtime!=null and test_id>=0:test_runtime.impulse(test_id,10,Vector3(0,1.3,0),Vector3(100,0,0))
@@ -373,10 +371,7 @@ func _stop_test()->void:
 	if is_instance_valid(grid_node) and not data.is_empty():grid_node.position.y=data.bounds.position.y if kind=="object" else 0.0
 func _physics_process(_dt:float)->void:
 	if test_runtime==null or test_id<0 or not is_instance_valid(pose_skeleton):return
-	test_runtime.step();var f:PackedFloat32Array=test_runtime.part_frames(test_id)
-	if f.size()!=147:return
-	for i in range(21):
-		var j:int=i*7;pose_skeleton.set_bone_pose_position(i,Vector3(f[j],f[j+2],-f[j+1]));pose_skeleton.set_bone_pose_rotation(i,Mods.ZUP*Quaternion(f[j+3],f[j+4],f[j+5],f[j+6]).normalized()*test_bind[i])
+	test_runtime.step();Mods.apply_native_pose(test_runtime,test_id,pose_skeleton,draft.bones)
 func close()->void:
 	_stop_test();host.running=saved_running;host.creator_studio=null;Input.mouse_mode=saved_mouse
 	if host.catalog!=null:host.catalog._category("Models" if kind=="character" else "Objects")
