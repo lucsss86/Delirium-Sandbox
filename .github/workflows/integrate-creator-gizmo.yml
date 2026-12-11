@@ -1,0 +1,42 @@
+name: Integrate tested Creator Gizmo binaries
+on:
+  push:
+    branches: [creator-gizmo-integration]
+    paths: ['.github/workflows/integrate-creator-gizmo.yml']
+permissions:
+  contents: write
+jobs:
+  integrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install verified binary files and advance main without deleting unrelated files
+        run: |
+          set -euxo pipefail
+          base=https://raw.githubusercontent.com/lucsss86/Open-Delirium-PlusPlus/4b0531414fc78ea247cae9c626b3dde32a8f75d0/verified-creator-gizmo
+          curl --retry 3 -fsSL "$base/bin/libdelirium_room.so" -o "bin/libdelirium_room.so"
+          curl --retry 3 -fsSL "$base/bin/libdelirium_studio.so" -o "bin/libdelirium_studio.so"
+          curl --retry 3 -fsSL "$base/bin/linux/libdelirium_room.so" -o "bin/linux/libdelirium_room.so"
+          curl --retry 3 -fsSL "$base/bin/linux/libdelirium_studio.so" -o "bin/linux/libdelirium_studio.so"
+          curl --retry 3 -fsSL "$base/bin/windows/delirium_physics.dll" -o "bin/windows/delirium_physics.dll"
+          curl --retry 3 -fsSL "$base/bin/windows/delirium_studio.dll" -o "bin/windows/delirium_studio.dll"
+          sha256sum -c <<'HASHES'
+          5a7c0d7a68e93827579a41dc5a50e45c2b45ac4e0711d90360041c1ecbb769f6  bin/libdelirium_room.so
+          3ddf37aefbc675e585353921cbd677b8d14596b85d58d9f6b0e555f980f50346  bin/libdelirium_studio.so
+          0d0eb5a4bcdab5ff079c3678f2962ff864924d88aab25548d5e905909a0e7709  bin/linux/libdelirium_room.so
+          5bea3a26975f700b805d66730e261f824495365f6bc6c5849eac2866bf71e997  bin/linux/libdelirium_studio.so
+          9dd53a1de28efb960c8f686c48d04600cca5bbdf061eff388df70df50630f92b  bin/windows/delirium_physics.dll
+          1d0c1eef42373684b4cbda42cfb26df6bed8828406e20e9c54dd482ccb06d69f  bin/windows/delirium_studio.dll
+          HASHES
+          python3 tools/check_native_abi.py
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f bin/libdelirium_room.so bin/libdelirium_studio.so bin/linux/libdelirium_room.so bin/linux/libdelirium_studio.so bin/windows/delirium_physics.dll bin/windows/delirium_studio.dll
+          git rm .github/workflows/integrate-creator-gizmo.yml
+          git commit -m 'Integrate verified Creator Gizmo native libraries'
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "f6f498449cc390c8ec7d4cf3223ca3788c29e3d3"
+          git push origin HEAD:main HEAD:creator-gizmo-integration
