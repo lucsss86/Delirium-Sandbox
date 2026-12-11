@@ -40,6 +40,8 @@ var active_tool:Label
 var last_tool:=""
 var solid_theme:Theme
 var pending_clicks:Array[Dictionary]=[]
+var model_preview_queue:Dictionary={}
+var model_preview_busy:bool=false
 const Mechanisms=preload("res://scripts/complex_mechanisms.gd")
 func _init(studio)->void:
 	host=studio
@@ -154,7 +156,7 @@ func _choose_tool(name:String)->void:
 func _primary(name:String)->void:
 	_category("Homers" if name=="NPCs" else name)
 func _category(name:String)->void:
-	cancel();category=name
+	cancel();category=name;model_preview_queue.clear()
 	for child in listing.get_children():listing.remove_child(child);child.queue_free()
 	items.clear();item_grid=null;host._heading(listing,str(NPC_TABS.get(name,name)).to_upper())
 	if expanded and is_instance_valid(item_scroll):item_scroll.scroll_vertical=0
@@ -164,19 +166,17 @@ func _category(name:String)->void:
 	match name:
 		"Models":
 			host._button(listing,"+  Character Studio",host.open_creator_studio.bind("character"))
+			host._info(listing,"Select a character for new humanoids. Existing actors are unchanged.")
+			var cards:=GridContainer.new();cards.columns=3 if expanded else 2;cards.size_flags_horizontal=Control.SIZE_EXPAND_FILL;listing.add_child(cards);item_grid=cards
+			for model in ["Homer","Fred","Wilma"]:
+				_model_card(cards,model,model,load("res://assets/skins/preview_"+model.to_lower()+".png"))
 			for key in host.creator_mods.entries:
 				var mod:Dictionary=host.creator_mods.entries[key]
-				if mod.type=="character":
-					var b:Button=host._button(listing,str(mod.name)+(" ✓" if host.selected_model==key else ""),_select_model.bind(key))
-					b.tooltip_text="Select imported character for new Homers"
-			host._info(listing,"Selected model applies to newly spawned humanoids. Existing actors are unchanged.")
-			var cards:=GridContainer.new();cards.columns=3;listing.add_child(cards)
-			for model in ["Homer","Fred","Wilma"]:
-				var button:=Button.new();button.text=model;button.toggle_mode=true;button.button_pressed=host.selected_model==model
-				button.icon=load("res://assets/skins/preview_"+model.to_lower()+".png")
-				button.expand_icon=true;button.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER;button.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP
-				button.custom_minimum_size=Vector2(90,152);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL;cards.add_child(button)
-				button.pressed.connect(_select_model.bind(model))
+				if mod.type!="character":continue
+				var texture:Texture2D=_cached_model_preview(key)
+				var button:=_model_card(cards,key,str(mod.name),texture)
+				if texture==null:model_preview_queue[key]=button
+			if not model_preview_busy and not model_preview_queue.is_empty():_render_model_previews.call_deferred()
 			if host.selected_model=="Wilma":
 				var eyes:=OptionButton.new();eyes.add_item("Homer eyes");eyes.add_item("Fred eyes");eyes.select(1 if host.wilma_eye_style=="Fred" else 0);listing.add_child(eyes)
 				eyes.item_selected.connect(func(i):host.wilma_eye_style="Fred" if i==1 else "Homer")
@@ -247,6 +247,62 @@ func _category(name:String)->void:
 				button.add_theme_color_override("font_color",COLORS[i])
 			host._button(listing,"Assign selected Homer",_assign)
 			host._info(listing,"New Homers inherit this team. Different teams can become rivals or friends; cops pursue bandits.")
+func _model_card(parent:Control,key:String,title:String,texture:Texture2D)->Button:
+	var button:=Button.new();button.text=title;button.tooltip_text=title;button.toggle_mode=true;button.button_pressed=host.selected_model==key
+	button.icon=texture if texture!=null else load("res://assets/ui/editor/homer.svg")
+	button.expand_icon=true;button.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER;button.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP
+	button.custom_minimum_size=Vector2(90,152);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	button.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;button.pressed.connect(_select_model.bind(key));parent.add_child(button)
+	return button
+func _preview_path(key:String)->String:
+	return host.creator_mods.ROOT+"/"+key+"/preview_v1.png"
+func _cached_model_preview(key:String)->Texture2D:
+	var path:=_preview_path(key)
+	if not FileAccess.file_exists(path):return null
+	var image:=Image.load_from_file(path)
+	if image==null or image.is_empty() or image.get_width()!=160 or image.get_height()!=192:return null
+	return ImageTexture.create_from_image(image)
+func _render_model_previews()->void:
+	if model_preview_busy or DisplayServer.get_name()=="headless" or not is_instance_valid(host):return
+	model_preview_busy=true
+	while not model_preview_queue.is_empty() and is_instance_valid(host) and host.is_inside_tree() and category=="Models":
+		var key:String=str(model_preview_queue.keys()[0]);var button:Button=model_preview_queue[key];model_preview_queue.erase(key)
+		if not is_instance_valid(button) or not host.creator_mods.entries.has(key):continue
+		# Defer the import until after the catalog is visible; one isolated thumbnail at a time.
+		await host.get_tree().process_frame
+		if not is_instance_valid(host) or not host.is_inside_tree() or not is_instance_valid(button) or category!="Models":continue
+		var cached:=_cached_model_preview(key)
+		if cached!=null:button.icon=cached;continue
+		var draft:Dictionary=host.creator_mods.entries[key].duplicate(true)
+		var res:Dictionary=host.creator_mods.resources(key)
+		if res.is_empty():continue
+		var vp:=SubViewport.new();vp.size=Vector2i(160,192);vp.own_world_3d=true;vp.transparent_bg=true;vp.render_target_update_mode=SubViewport.UPDATE_DISABLED;host.add_child(vp)
+		var stage:=Node3D.new();vp.add_child(stage)
+		var env:=WorldEnvironment.new();env.environment=Environment.new();env.environment.background_mode=Environment.BG_COLOR;env.environment.background_color=Color(0,0,0,0);env.environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR;env.environment.ambient_light_color=Color.WHITE;env.environment.ambient_light_energy=0.75;stage.add_child(env)
+		var light:=DirectionalLight3D.new();light.rotation_degrees=Vector3(-35,-30,0);light.light_energy=1.1;stage.add_child(light)
+		var mi:=MeshInstance3D.new();mi.mesh=res.mesh;mi.skin=res.skin;stage.add_child(mi)
+		var skeleton:=Skeleton3D.new();stage.add_child(skeleton);mi.skeleton=mi.get_path_to(skeleton)
+		var rotations:Array[Quaternion]=[];rotations.resize(21);rotations.fill(Quaternion.IDENTITY)
+		if not draft.get("idle",{}).is_empty():rotations=host.creator_mods.Author.idle_rotations(draft.idle,0.0)
+		var positions:Array[Vector3]=host.creator_mods.Author.positions(draft.bones,rotations,host.creator_mods.v(draft.bones[0]))
+		for i in range(21):
+			skeleton.add_bone(host.creator_mods.NAMES[i]);skeleton.set_bone_rest(i,Transform3D(Basis.IDENTITY,host.creator_mods.v(draft.bones[i])));skeleton.set_bone_pose_position(i,positions[i]);skeleton.set_bone_pose_rotation(i,rotations[i])
+		skeleton.force_update_all_bone_transforms()
+		var bounds:AABB=res.bounds;var center:Vector3=bounds.get_center()
+		var camera:=Camera3D.new();camera.projection=Camera3D.PROJECTION_ORTHOGONAL;camera.size=maxf(bounds.size.y*1.18,maxf(bounds.size.x,bounds.size.z)*1.45);stage.add_child(camera);camera.position=center+Vector3(0.18,0.10,3.0);camera.look_at(center);camera.current=true
+		vp.render_target_update_mode=SubViewport.UPDATE_ONCE
+		await RenderingServer.frame_post_draw
+		if not is_instance_valid(vp):break
+		var image:Image=vp.get_texture().get_image();vp.queue_free()
+		if not is_instance_valid(host) or not host.creator_mods.entries.has(key):continue
+		if image==null or image.is_empty() or host.creator_mods.entries[key]!=draft:continue
+		image.save_png(_preview_path(key))
+		var texture:=ImageTexture.create_from_image(image)
+		if is_instance_valid(button):button.icon=texture
+		# A category refresh may have replaced the original card during rendering.
+		var replacement:Variant=model_preview_queue.get(key)
+		if is_instance_valid(replacement):replacement.icon=texture;model_preview_queue.erase(key)
+	model_preview_busy=false
 func _select_model(model:String)->void:
 	host.select_character_model(model);_category("Models")
 func for_name(picker:OptionButton,names:Array)->void:

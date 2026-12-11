@@ -200,7 +200,10 @@ func save_mod(d:Dictionary,bytes:PackedByteArray)->bool:
 	f.store_buffer(bytes);f.close()
 	f=FileAccess.open(dir+"/manifest.json",FileAccess.WRITE)
 	if f==null:error="Cannot write manifest";return false
-	f.store_string(JSON.stringify(d));f.close();entries[d.id]=d.duplicate(true);cache.erase(d.id);return true
+	f.store_string(JSON.stringify(d));f.close();entries[d.id]=d.duplicate(true);cache.erase(d.id)
+	# Rendered thumbnails are local caches, never part of the mod archive.
+	if FileAccess.file_exists(dir+"/preview_v1.png"):DirAccess.remove_absolute(dir+"/preview_v1.png")
+	return true
 func export_mod(id:String,path:String)->bool:
 	if not entries.has(id):return false
 	var pack:=ZIPPacker.new()
