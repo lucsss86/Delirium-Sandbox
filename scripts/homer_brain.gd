@@ -1390,6 +1390,7 @@ func tick(dt:float,player_move:Vector2)->void:
 	var decide:bool=decision_clock>=0.18
 	if decide:decision_clock=0.0
 	for id in sandbox.roles.keys():
+		if host.offboard_sandbox!=null and host.offboard_sandbox.holds_physical_pose(id):continue
 		if custom_rise.has(id) or (host.agents.has(id) and host.monsters.relentless(id) and host.runtime.is_fallen(id)):
 			if _custom_body_rise(id,dt):continue
 			if host.auto_recovery and host.monsters.relentless(id) and host.runtime.is_fallen(id) and not host.recovery.shot_locked(id) and not host.freefall_actors.has(id):continue

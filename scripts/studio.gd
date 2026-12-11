@@ -1954,7 +1954,7 @@ func _input(event:InputEvent)->void:
 			if skate!=null and skate.covers(event.position):return
 			var action:String=mobile_hud.hit(event.position) if mobile_hud.visible and (mobile_controls_enabled or free_move or taxi_drive) else ""
 			if action=="Move" and move_touch>=0:action=""
-			if action in ["PunchStick","LeftHand","RightHand","BothHands","Guard"] and action in control_touches.values():
+			if action in ["PunchStick","LeftHand","RightHand","BothHands","Guard","HoldPose"] and action in control_touches.values():
 				get_viewport().set_input_as_handled();return
 			if not action.is_empty():
 				control_touches[id]=action
