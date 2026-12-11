@@ -1429,7 +1429,7 @@ func _physics_process(delta:float) -> void:
 		if fire_system!=null:fire_system.gameplay(1.0/60.0)
 		if selected >= 0:
 			var keyboard := Vector2(float(PCBindings.down("right"))-float(PCBindings.down("left")),float(PCBindings.down("forward"))-float(PCBindings.down("back")))
-			var move := Vector2.ZERO if _expanded_spawn_active() or (is_instance_valid(mobile_hud) and mobile_hud.editing) or (is_instance_valid(gesture_wheel) and gesture_wheel.visible) else (keyboard+stick+touch_stick).limit_length(1.0)
+			var move := Vector2.ZERO if (sandbox!=null and sandbox.brain.cortex.active()) or _expanded_spawn_active() or (is_instance_valid(mobile_hud) and mobile_hud.editing) or (is_instance_valid(gesture_wheel) and gesture_wheel.visible) else (keyboard+stick+touch_stick).limit_length(1.0)
 			if session_mode==4 and skate!=null and skate.active:pass
 			elif free_move:
 				# Camera translation is handled once per real-time process frame, even while paused.
@@ -1529,6 +1529,7 @@ func _update_actor_lod()->void:
 		actor_lod[id]=level
 
 func _wants_mouse_capture()->bool:
+	if sandbox!=null and sandbox.brain.cortex.active():return false
 	return not OS.has_feature("mobile") and not DisplayServer.get_name()=="headless" and session_mode==5 and player_mode and not sandbox_free_cursor and not frontend_active and not frontend_input_blocked and not dock_visible and not (gesture_wheel!=null and gesture_wheel.visible) and not (is_instance_valid(mobile_hud) and mobile_hud.editing) and not (is_instance_valid(player_vitals) and player_vitals.death_active)
 func _sync_sandbox_mouse()->void:
 	if OS.has_feature("mobile"):return
@@ -1574,7 +1575,7 @@ func _process(delta:float) -> void:
 	var refresh_stats:bool=perf_clock>=0.20
 	if refresh_stats:perf_clock=0.0
 	if skate!=null:skate.ui_tick()
-	if free_move and cam!=null and not _expanded_spawn_active():
+	if free_move and cam!=null and not _expanded_spawn_active() and not (sandbox!=null and sandbox.brain.cortex.active()):
 		var keys:=Vector2(float(PCBindings.down("right"))-float(PCBindings.down("left")),float(PCBindings.down("forward"))-float(PCBindings.down("back")))
 		var motion:Vector2=(keys+stick+touch_stick).limit_length(1.0)
 		var vertical:=float(PCBindings.down("up"))-float(PCBindings.down("down"))
@@ -1602,6 +1603,7 @@ func _process(delta:float) -> void:
 	if sandbox!=null:sandbox.player_tools.first_person_visual_tick(delta)
 	if sandbox!=null:
 		sandbox.beam_tick()
+		sandbox.brain.cortex.ui_tick()
 		if refresh_stats and player_mode and sandbox_state!=null and agents.has(sandbox.hero):
 			var item:String=str(runtime.weapon_name(weapon_idx)) if sandbox.equipped=="Gun" and weapon_idx>=0 else sandbox.fighter_loadout if sandbox.equipped=="Fists" and sandbox.fighter_loadout not in ["Fighter","Sheriff"] else sandbox.equipped
 			sandbox_state.text="HP %.0f · %s · %d" % [agents[sandbox.hero]["health"],item,agents.size()]
@@ -1658,6 +1660,7 @@ func _expanded_spawn_active()->bool:
 	return catalog!=null and catalog.expanded and is_instance_valid(drawer) and drawer.visible and drawer_tabs.current_tab==tab_index.get("Spawn",-1)
 
 func _unhandled_input(event:InputEvent) -> void:
+	if sandbox!=null and sandbox.brain.cortex.active():return
 	if _expanded_spawn_active():return
 	if frontend_active or frontend_input_blocked or (lan!=null and lan.is_client()) or (is_instance_valid(player_vitals) and player_vitals.death_active):return
 	if session_mode==4 and skate!=null and event is InputEventKey and skate.key(event):return
@@ -1925,6 +1928,7 @@ func _touch_action(name:String)->void:
 		"Freeze":_freeze_target(true)
 		"Spawn":_open_named("Spawn")
 func _input(event:InputEvent)->void:
+	if sandbox!=null and sandbox.brain.cortex.input_passthrough(event):return
 	if is_instance_valid(creator_studio):return
 	if frontend_active or frontend_input_blocked:return
 	if is_instance_valid(rotation_pad) and rotation_pad.consume(event):get_viewport().set_input_as_handled();return
@@ -4121,6 +4125,7 @@ func _cycle_sandbox_weapon()->void:
 	var index:int=posmod(sandbox_weapon_picker.selected+1,sandbox_weapon_picker.item_count)
 	sandbox_weapon_picker.select(index);sandbox_weapon_picker.item_selected.emit(index)
 func _player_attack()->void:
+	if sandbox!=null and sandbox.brain.cortex.active():return
 	if player_mode and sandbox!=null:
 		if sandbox.equipped=="Toolgun":_begin_pointer(sandbox.player_tools.center_screen())
 		else:sandbox.player_attack(sandbox.equipped=="Gun")

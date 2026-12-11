@@ -17,6 +17,8 @@ const Threats=preload("res://scripts/homer_threats.gd")
 var threats
 const LivingNPCs=preload("res://scripts/living_npcs.gd")
 var living
+const Cortex=preload("res://scripts/cortex.gd")
+var cortex
 var next_decision:Dictionary={}
 var turn_sent:Dictionary={}
 var turn_point:Dictionary={}
@@ -132,17 +134,17 @@ func memory_summary(id:int)->String:
 	return situations.summary(id)+"\n"+"\n".join(lines)
 
 func _init(studio,controller)->void:
-	host=studio;sandbox=controller;rng.randomize();voice=Voice.new(host);locomotion=Locomotion.new(host);emotions=Emotions.new(self);threats=Threats.new(self);exploration=Exploration.new(self);situations=Situations.new(self);living=LivingNPCs.new(self)
+	host=studio;sandbox=controller;rng.randomize();voice=Voice.new(host);locomotion=Locomotion.new(host);emotions=Emotions.new(self);threats=Threats.new(self);exploration=Exploration.new(self);situations=Situations.new(self);living=LivingNPCs.new(self);cortex=Cortex.new(self)
 	if FileAccess.file_exists("user://walk.net"):walk_net=ProjectSettings.globalize_path("user://walk.net")
 func clear()->void:
 	reaction_gun_intent.clear()
-	living.clear();emotions.clear();threats.clear();exploration.clear();situations.clear()
+	cortex.clear();living.clear();emotions.clear();threats.clear();exploration.clear();situations.clear()
 	locomotion.clear();next_decision.clear();turn_sent.clear();turn_point.clear()
 	heavy_contact_until.clear();combat_skill.clear();queued_combat.clear();stamina.clear();stamina_wait.clear();player_sequence.clear();manual_vectors.clear();hand_links.clear();manual_active.clear();manual_grab=false;manual_guard=false;player_aiming.clear();player_fire_pending=false;player_fire_at=Vector3.INF;player_next_fire=0.0
 	voice.clear();memories.clear();identities.clear();turning.clear();native_aim.clear();health_seen.clear();cut_seen.clear();dying.clear();fatal_motion.clear();death_finalized.clear();throws.clear();gaze_until.clear();focus.clear();restrained.clear();actions.clear();relationships.clear();learned.clear();ground_wait.clear();custom_rise.clear();custom_rise_retry.clear();pointing.clear();looking.clear();time=0.0;decision_clock=0.0
 func remove(id:int)->void:
 	reaction_gun_intent.erase(id)
-	living.forget(id);emotions.forget(id);threats.forget(id);exploration.remove(id);situations.forget(id)
+	cortex.forget(id);living.forget(id);emotions.forget(id);threats.forget(id);exploration.remove(id);situations.forget(id)
 	locomotion.remove(id);next_decision.erase(id);turn_sent.erase(id);turn_point.erase(id)
 	heavy_contact_until.erase(id);combat_skill.erase(id);queued_combat.erase(id);stamina.erase(id);stamina_wait.erase(id);manual_active.erase(id);hand_links.erase(id);player_aiming.erase(id)
 	voice.remove(id);memories.erase(id);identities.erase(id);turning.erase(id);native_aim.erase(id);health_seen.erase(id);cut_seen.erase(id);dying.erase(id);fatal_motion.erase(id);death_finalized.erase(id);throws.erase(id);gaze_until.erase(id);focus.erase(id);restrained.erase(id);
@@ -192,7 +194,9 @@ func finish(id:int)->void:
 	var previous:Dictionary=actions[id]
 	var kind:String=previous["kind"];actions.erase(id)
 	if previous.get("standoff",false):living.end_standoff(id)
-	if kind in ["Push prop","Lift prop","Kick prop"]:living.learn(id,kind,1.0 if previous.get("contact",false) else 0.0)
+	if kind in ["Push prop","Lift prop","Kick prop"]:
+		var success:bool=bool(previous.get("contact",false)) and float(previous.get("progress",0.0))>.06
+		living.learn(id,kind,1.0 if success else 0.0);cortex.motor_result(id,kind,success)
 	if kind=="Gun aim":living.learn(id,"weapon handling",1.0 if previous.get("fired",false) else 0.0)
 	if kind in ["Push prop","Lift prop","Kick prop"] and host.agents.has(id):host.agents[id].erase("crouch_height")
 	if host.agents.has(id) and (host.recovery.shot_locked(id) or host.runtime.task_running(id) or host.freefall_actors.has(id) or host.runtime.is_dead(id) or (host.runtime.is_fallen(id) and not host.runtime.is_balancing(id))):
@@ -1136,6 +1140,7 @@ func _shoot_ray(id:int,weapon:int,f:PackedFloat32Array,aim:Vector3=Vector3.ZERO)
 		host._voxel_hit(victim,part,point,dir)
 		if host.injuries!=null:host.injuries.hit(victim,part,point,host.injuries.weapon_damage(sandbox.weapon_damage(weapon),sandbox.weapon_power(weapon)),true)
 		return true
+	cortex.social.witness(victim,id,point,false)
 	if host.monsters.relentless(victim) and host.monsters.bullet_hit(victim,part,point,dir,sandbox.weapon_damage(weapon),sandbox.weapon_power(weapon),id):return true
 	if _armed_light_hit(victim,id,weapon,part,point,dir):return true
 	if actions.has(victim):
@@ -1303,6 +1308,8 @@ func _decide(id:int)->void:
 			if emotions.decide(id,b,p):return
 	if host.mechanisms!=null and host.mechanisms.ai_decide(id,self):return
 	if bool(danger.get("forced",false)) and live_threat and threats.decide(id,b,p):return
+	if not live_threat and cortex.decide(id,b,p):return
+	if not live_threat and (danger.is_empty() or time>=float(danger.get("until",0))) and cortex.chatting(id):b.move=Vector2.ZERO;b.run=false;b.state="Talking";return
 	if living.decide(id,b,p):return
 	if threats.decide(id,b,p):return
 	if emotions.decide(id,b,p):return
@@ -1386,6 +1393,7 @@ func tick(dt:float,player_move:Vector2)->void:
 	sandbox.sense_positions.clear();sandbox.sense_velocities.clear()
 	_events(dt)
 	threats.process_sounds()
+	cortex.observe(dt)
 	living.housekeeping()
 	var decide:bool=decision_clock>=0.18
 	if decide:decision_clock=0.0
@@ -1827,6 +1835,7 @@ func _damage(id:int,amount:float,source:int,point:Vector3,interrupt_combo:bool=t
 	if sandbox.brains.has(id):sandbox.brains[id]["living_last_severe"]=not blunt_only or hp<=0.0
 	next_decision[id]=time
 	if interrupt_combo:queued_combat.erase(id)
+	if hp>0.0 and blunt_only and amount>0.0:cortex.hit(id,source,amount)
 	if hp<=0.0:dying[id]=time+0.45
 func _events(_dt:float)->void:
 	for target in throws.keys():
@@ -1891,6 +1900,7 @@ func _witness(victim:int,dead:bool)->void:
 	if not witness_reactions:return
 	var at:Vector3=host.runtime.center(victim)
 	var source:int=int(sandbox.brains.get(victim,{}).get("last_attacker",-1))
+	if dead:cortex.social.witness(victim,source,at,true)
 	var witnesses:Array=[]
 	for id in sandbox.brains.keys():
 		if id==victim or id==source or id==sandbox.hero or Fighters.PROFILES.has(str(sandbox.roles.get(id,""))) or not physical(id) or blocked(id):continue

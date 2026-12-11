@@ -217,16 +217,19 @@ func decide(id:int,b:Dictionary,p:Vector3)->bool:
 	var kind:String="Push prop"
 	if prop.mass<5.0 and maxf(half.x,half.z)<0.35:kind="Kick prop" if center.y<p.y-0.35 and brain.rng.randf()<0.45 else "Lift prop"
 	elif prop.mass<=12.0 and half.length()<0.75 and brain.rng.randf()<0.50:kind="Lift prop"
-	if brain.living.has(id) and brain.living.learning:
+	if brain.cortex.eligible(id):
 		var choices:Array[String]=["Push prop"]
 		if prop.mass<=12.0 and half.length()<0.75:choices.append("Lift prop")
 		if prop.mass<5.0 and maxf(half.x,half.z)<0.35 and center.y<p.y-0.35:choices.append("Kick prop")
 		var best:float=-INF
 		for option in choices:
-			var score:float=brain.living.skill(id,option)+brain.rng.randf_range(-0.16,0.16)
+			var score:float=brain.cortex.skill(id,option)+brain.rng.randf_range(-0.16,0.16)
+			if brain.living.has(id) and brain.living.learning:score=lerpf(score,brain.living.skill(id,option),.35)
 			if score>best:best=score;kind=option
+	var requested:String=str(b.get("cortex_prop_request",""))
+	if requested=="Push prop" or (requested=="Lift prop" and prop.mass<=12.0 and half.length()<0.75) or (requested=="Kick prop" and prop.mass<5.0 and maxf(half.x,half.z)<0.35 and center.y<p.y-0.35):kind=requested
 	brain._stop_learned(id);host.runtime.walk(id,0.0,0.0,float(b["heading"]))
-	brain.actions[id]={"kind":kind,"target":-1,"prop":prop,"t":0.0,"duration":2.8 if kind=="Lift prop" else 1.35,"contact":false,"hand":20,"anchor":Vector3.ZERO,"lift_until":0.0}
+	brain.actions[id]={"kind":kind,"target":-1,"prop":prop,"t":0.0,"duration":2.8 if kind=="Lift prop" else 1.35,"contact":false,"hand":20,"anchor":Vector3.ZERO,"lift_until":0.0,"start_position":center,"progress":0.0}
 	b["state"]=kind
 	return true
 func act(id:int,a:Dictionary,f:PackedFloat32Array,dt:float)->void:
@@ -234,6 +237,9 @@ func act(id:int,a:Dictionary,f:PackedFloat32Array,dt:float)->void:
 	if not _eligible(prop) and not (is_instance_valid(prop) and bool(a["contact"]) and not prop.freeze and prop!=host.drag_prop):brain.finish(id);return
 	if not host.recovery.feet_supported(id,f):brain.finish(id);return
 	var center:Vector3=prop.global_position;var own:Vector3=brain._p(f,0)
+	if a.has("start_position") and bool(a.get("contact",false)):
+		var start:Vector3=a.start_position
+		a.progress=maxf(float(a.get("progress",0)),maxf(0.0,center.y-start.y) if a.kind=="Lift prop" else _flat(center-start).length())
 	if own.distance_to(center)>1.8:brain.finish(id);return
 	brain._face_target(id,f,center);look(id,center)
 	var dir:Vector3=_flat(center-own).normalized()
@@ -245,6 +251,11 @@ func act(id:int,a:Dictionary,f:PackedFloat32Array,dt:float)->void:
 		var foot:Vector3=brain._p(f,6);var point:Vector3=prop.to_global(Vector3(prop.to_local(foot)).clamp(-half,half));var gap:Vector3=point-foot
 		if t<0.68 and not a["contact"]:
 			# Move the physical foot toward the prop; the native balancer owns the stance leg.
+			var target_pose:PackedFloat32Array=f.duplicate()
+			brain.Fighters.leg_pose(brain,target_pose,f,6,point+Vector3.UP*.05)
+			var weights:=PackedFloat32Array();weights.resize(21)
+			for part in [4,5,6]:weights[part]=.7
+			host.runtime.stable_combat(id,target_pose,weights,2,.65)
 			var drive:Vector3=(gap*18.0+Vector3.UP*0.65).limit_length(8.0)*minf(dt*60.0,1.0)
 			host.runtime.impulse(id,6,foot,drive)
 			if gap.length()<0.17:
