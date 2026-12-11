@@ -466,7 +466,7 @@ func _start_test()->void:
 	var exe:String=FileAccess.get_file_as_string("user://gta-exe-path.txt").strip_edges() if FileAccess.file_exists("user://gta-exe-path.txt") else ""
 	if not test_runtime.initialize_assets(profile,tasks,exe,numbers):_text("Native simulation initialization failed");test_runtime=null;return
 	if Binding.enabled(draft):
-		var binding_reference:Dictionary=Binding.reference(test_runtime,draft)
+		var binding_reference:Dictionary=Binding.capture_reference(test_runtime,draft)
 		if binding_reference.is_empty():_text("Physical edits need the updated SDK and bridge");test_runtime=null;return
 		test_id=Binding.spawn(test_runtime,draft,Vector3.ZERO,test_preset)
 		if test_id<0:_text("Bound native spawn failed");test_runtime=null;return

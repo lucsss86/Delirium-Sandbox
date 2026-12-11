@@ -52,7 +52,7 @@ static func spawn(rt,d:Dictionary,at:Vector3,body:String,seed:int=0,custom:Packe
 	if manual(d):return -1
 	return rt.spawn(at,0.0) if body=="Average" else rt.spawn_body(at,0.0,body,seed,custom)
 
-static func reference(rt,d:Dictionary)->Dictionary:
+static func capture_reference(rt,d:Dictionary)->Dictionary:
 	var id:int=spawn(rt,d,Vector3.ZERO,"Average")
 	if id<0:return {}
 	var f:PackedFloat32Array=rt.part_frames(id)
