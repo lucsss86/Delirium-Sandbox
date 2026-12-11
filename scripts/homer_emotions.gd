@@ -57,17 +57,18 @@ func on_aim(shooter:int,victim:int)->void:
 		if b.has("protect") or brain.time<float(b.get("protect_cooldown",0.0)):continue
 		var personality:Dictionary=brain._personality(id);var courage:float=float(personality["courage"]);var empathy:float=float(personality["empathy"])
 		var bond:float=brain.relation(id,victim)
-		if courage<0.68 or empathy<0.46 or bond<0.05 or brain.hostile(id,victim):continue
+		if courage<0.68 or empathy<0.46 or (bond<0.05 and not brain.living.is_officer(id) and empathy<.82) or brain.hostile(id,victim):continue
 		var pos:Vector3=host.runtime.center(id);var distance:float=pos.distance_to(cover)
 		if distance>2.7 or not sandbox._visible(pos+Vector3.UP*0.25,cover+Vector3.UP*0.25):continue
 		var score:float=courage+empathy*0.65+bond*0.55-distance*0.26
 		if score>best:best=score;winner=id
 	if winner<0 or brain.rng.randf()>0.72:return
 	var selected:Dictionary=sandbox.brains[winner]
-	selected["protect"]={"shooter":shooter,"victim":victim,"identity":brain.identities.get(victim,-1),"until":brain.time+2.1,"dive":false}
+	selected["protect"]={"shooter":shooter,"victim":victim,"identity":brain.identities.get(victim,-1),"until":brain.time+2.8,"dive":false,"push":brain.rng.randf()<.45,"pushed":false}
 	selected["protect_cooldown"]=brain.time+7.0
 	brain.remember(winner,"Attempted to protect companion",victim,"happy",0.50,person)
 	brain.voice.speak(winner,"effort",2)
+	brain.cortex.speak(winner,"sound","MOVE! Get out of the way!" if selected.protect.push else "Get behind me!",true)
 func record_aim_contact(id:int)->void:
 	aim_victim=id;aim_identity=brain.identities.get(id,-1);last_aim_contact=brain.time
 func observe_player_aim(at:Vector3)->void:
@@ -333,6 +334,17 @@ func tick(id:int,dt:float)->void:
 		for upper in [14,18]:
 			var sign_value:float=-1.0 if upper==14 else 1.0
 			brain._arm_pose(out,frame,upper,head+side*sign_value*0.18+forward*0.23-Vector3.UP*0.10,side*sign_value-Vector3.UP)
+		# A shove requires a real reachable hand and applies equal/opposite native impulses.
+		if bool(protect.get("push",false)) and not bool(protect.get("pushed",false)):
+			var victim:int=protect.victim;var target:Vector3=host.runtime.center(victim)
+			if chest.distance_to(target)<1.05 and sandbox._visible(chest,target) and not host.recovery.frozen.has(victim) and host.drag_id!=victim:
+				var away:Vector3=target-host.runtime.center(int(protect.shooter));away.y=0.0;away=away.normalized()
+				brain._arm_pose(out,frame,18,target+Vector3.UP*.10,side-Vector3.UP)
+				var hand:Vector3=brain._p(frame,20)
+				if hand.distance_to(target+Vector3.UP*.10)<.28 and away.length_squared()>.1:
+					var force:Vector3=(away+side*.65).normalized()*8.0
+					host.runtime.impulse(victim,10,target,force);host.runtime.impulse(id,20,hand,-force);protect.pushed=true
+					brain.cortex.motor_result(id,"Protective shove",true)
 		if brain.gesture_drive(id,out,0.92)>=0:owned[id]=true
 		return
 	if b.has("danger_response"):release(id);return
