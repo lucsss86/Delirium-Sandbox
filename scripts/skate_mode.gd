@@ -166,7 +166,9 @@ func layout()->void:
 	if is_instance_valid(touch_hud):
 		touch_hud.visible=shown and active and not loading and not host.free_move and (touch_hud.gesture_menu or (mobile and host.mobile_controls_enabled))
 		if not touch_hud.visible:
-			touch_hud.cancel_editor();reset_touch()
+			touch_hud.cancel_editor()
+			# Closing a desktop gesture overlay must not drop a queued native tap.
+			if not shown or not active or loading or host.free_move:reset_touch()
 		touch_hud.queue_redraw()
 func covers(pos:Vector2)->bool:
 	return (is_instance_valid(hud) and hud.visible and hud.get_global_rect().has_point(pos)) or (is_instance_valid(touch_hud) and touch_hud.visible and not touch_hud.hit(pos).is_empty())
