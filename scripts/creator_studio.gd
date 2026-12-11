@@ -204,6 +204,7 @@ func _record()->void:
 func _undo()->void:
 	if history.is_empty():return
 	var h:Dictionary=history.pop_back();draft=h.draft;pose_points=h.pose;pose_twists=h.get("twists",[]);pose_rotation_override=h.get("rotations",[]);_clear_ghost(ghost_fitted);_update_pose();_refresh()
+	if mode=="Body Binding" and Binding.enabled(draft):_fit_ghost()
 func _property(value:float,key:String)->void:
 	draft[key]=value
 	if kind=="character" and key=="weight":_clear_ghost(ghost_fitted)
@@ -238,8 +239,22 @@ func _binding_toggle(on:bool)->void:
 func _binding_edit(value:float,axis:int)->void:
 	_record()
 	var row:Array=draft.physical_binding.edits[selected]
-	row[axis]=value
-	_clear_ghost(ghost_fitted)
+	var old:float=float(row[axis]);row[axis]=value
+	if ghost_fitted.get_child_count()==21:
+		var g:MeshInstance3D=ghost_fitted.get_child(selected)
+		if axis<3:
+			var delta:=Vector3.ZERO;delta[axis]=value-old;g.position+=g.quaternion*delta
+		elif g.mesh is CapsuleMesh:
+			var cap:CapsuleMesh=g.mesh
+			var half:float=maxf(0.0,cap.height*0.5-cap.radius)
+			var radius:float=cap.radius
+			if axis==3:radius*=value/maxf(old,0.001)
+			else:half*=value/maxf(old,0.001)
+			cap.height=2.0*(half+radius);cap.radius=radius;cap.height=2.0*(half+radius)
+		elif g.mesh is BoxMesh:
+			var box:BoxMesh=g.mesh
+			var ratio:float=value/maxf(old,0.001)
+			box.size*=Vector3(ratio,1,ratio) if axis==3 else Vector3(1,ratio,1)
 	overlay.queue_redraw()
 func _binding_reset()->void:
 	_record();draft.physical_binding.edits[selected]=Binding.DEFAULT.duplicate();_fit_ghost();_refresh()

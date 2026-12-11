@@ -40,7 +40,7 @@ static func manual(d:Dictionary)->bool:
 	return false
 
 static func spawn(rt,d:Dictionary,at:Vector3,body:String,seed:int=0,custom:PackedFloat32Array=PackedFloat32Array())->int:
-	if not valid(d):return -1
+	if not enabled(d) or not valid(d):return -1
 	if rt.has_method("spawn_bound"):
 		var edits:=PackedFloat32Array()
 		var joints:=PackedFloat32Array()

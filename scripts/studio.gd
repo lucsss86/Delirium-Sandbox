@@ -692,11 +692,12 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 	var pos := Vector3(0,0.015,0) if agents.is_empty() else Vector3(1.1 + float(agents.size()%12)*1.1,0.015,-0.7-float(agents.size()/12)*1.5)
 	if at.is_finite(): pos = at + Vector3.UP*0.015
 	var model:String=selected_model
-	if role_internal in ["Mutated Homer","Distorted Homer"] and not (creator_mods.entries.has(model) and preload("res://scripts/physical_binding.gd").enabled(creator_mods.entries[model])):model="Homer"
+	const PhysicalBinding=preload("res://scripts/physical_binding.gd")
+	if role_internal in ["Mutated Homer","Distorted Homer"] and not (creator_mods.entries.has(model) and PhysicalBinding.enabled(creator_mods.entries[model])):model="Homer"
 	var id:int=-1
 	var custom_model:bool=creator_mods.entries.has(model) and creator_mods.entries[model].type=="character"
 	var native_fitted:bool=false
-	var bound_model:bool=custom_model and preload("res://scripts/physical_binding.gd").enabled(creator_mods.entries[model])
+	var bound_model:bool=custom_model and PhysicalBinding.enabled(creator_mods.entries[model])
 	var binding_ref:Dictionary={}
 	if custom_model and creator_mods.resources(model).is_empty():_set_status("Custom character import failed");return
 	if model=="Wilma":
@@ -705,10 +706,10 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 		id=runtime.spawn_character(pos,0.0,wilma_character_text,body,randi(),custom)
 	elif bound_model:
 		var entry:Dictionary=creator_mods.entries[model]
-		binding_ref=preload("res://scripts/physical_binding.gd").reference(runtime,entry)
+		binding_ref=PhysicalBinding.reference(runtime,entry)
 		if binding_ref.is_empty():_set_status("Body binding needs the matching native SDK/bridge for authored edits");return
-		id=preload("res://scripts/physical_binding.gd").spawn(runtime,entry,pos,body,randi(),custom)
-		native_fitted=preload("res://scripts/physical_binding.gd").manual(entry)
+		id=PhysicalBinding.spawn(runtime,entry,pos,body,randi(),custom)
+		native_fitted=PhysicalBinding.manual(entry) or body!="Average"
 	elif custom_model:
 		if not runtime.has_method("spawn_fitted"):
 			_set_status("Custom rigs require the updated native bridge");return

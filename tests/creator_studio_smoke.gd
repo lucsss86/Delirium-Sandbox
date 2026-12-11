@@ -82,6 +82,44 @@ func run_test()->void:
 			if agents[id].get("custom_idle_owned",false):live_owned=true
 		check(live_owned,"spawned sandbox actor uses native idle target")
 		running=false
+	# Physical binding uses the real native body and never changes existing legacy mod entries.
+	var Binding=preload("res://scripts/physical_binding.gd")
+	var bound:Dictionary=creator_mods.entries[copied].duplicate(true)
+	bound.id="test_physical_bound";bound.name="Bound smoke";bound.physical_binding=Binding.fresh()
+	check(runtime.has_method("spawn_bound") and runtime.has_method("soft_idle"),"new bridge methods present")
+	var bad:Dictionary=bound.duplicate(true);bad.physical_binding.edits[14][3]=3.0
+	check(not creator_mods.valid(bad),"invalid collider scale rejected")
+	bad=bound.duplicate(true);bad.idle.tone=-1.0
+	check(not creator_mods.valid(bad),"invalid idle tone rejected")
+	var baseline:int=Binding.spawn(runtime,bound,Vector3(12,0,0),"Average",1)
+	check(baseline>=0,"native stock physical binding")
+	var before_dims:PackedFloat32Array=runtime.body_dimensions(baseline) if baseline>=0 else PackedFloat32Array()
+	if baseline>=0:runtime.remove(baseline)
+	bound.physical_binding.edits[14]=[0.01,0.0,0.0,1.2,1.1]
+	var edited:int=Binding.spawn(runtime,bound,Vector3(12,0,0),"Average",1)
+	check(edited>=0,"native edited collider spawn")
+	if edited>=0:
+		var dim:PackedFloat32Array=runtime.body_dimensions(edited)
+		check(before_dims.size()==63 and dim.size()==63 and absf(dim[43]/before_dims[43]-1.2)<0.01,"native radial edit applied")
+		runtime.remove(edited)
+	check(creator_mods.save_mod(bound,bytes),"bound mod saved")
+	select_character_model(bound.id)
+	var bound_id:int=sandbox.spawn("Homer",Vector3(5,0,0),"Large")
+	check(bound_id>=0 and agents[bound_id].has("physical_binding_state"),"bound mod uses native preset and skin")
+	if bound_id>=0:
+		check(agents[bound_id].body=="Large","requested body type preserved")
+		check(agents[bound_id].has("custom_idle"),"bound authored idle installed")
+		check(agents[bound_id].custom_model_node.skin.get_bind_count()==21,"bound skin topology")
+		running=true
+		var owned:bool=false
+		for i in range(120):
+			await get_tree().physics_frame
+			if agents[bound_id].get("custom_idle_owned",false):owned=true
+		check(owned,"bound soft idle accepted")
+		running=false
+		select_character_model("Homer")
+		var normal:int=sandbox.spawn("Homer",Vector3(8,0,0),"Average")
+		check(normal>=0 and not agents[normal].has("custom_idle"),"normal Homer has no custom idle controller")
 	open_creator_studio("object");await get_tree().process_frame
 	editor=creator_studio
 	check(editor.load_bytes(bytes,"Test object"),"object GLB import")
