@@ -1391,7 +1391,9 @@ func tick(dt:float,player_move:Vector2)->void:
 	if decide:decision_clock=0.0
 	for id in sandbox.roles.keys():
 		if host.offboard_sandbox!=null and host.offboard_sandbox.holds_physical_pose(id):continue
-		if custom_rise.has(id) or (host.agents.has(id) and host.monsters.relentless(id) and host.runtime.is_fallen(id)):
+		var fitted:bool=host.agents.get(id,{}).get("native_fitted",false)
+		if fitted and custom_rise.has(id):continue # Studio ticks fitted recovery once, after gameplay owners.
+		if not fitted and (custom_rise.has(id) or (host.agents.has(id) and host.monsters.relentless(id) and host.runtime.is_fallen(id))):
 			if _custom_body_rise(id,dt):continue
 			if host.auto_recovery and host.monsters.relentless(id) and host.runtime.is_fallen(id) and not host.recovery.shot_locked(id) and not host.freefall_actors.has(id):continue
 		if living.vehicles.tick(id,dt) or living.motion.seat_tick(id,dt):continue
@@ -1431,8 +1433,8 @@ func tick(dt:float,player_move:Vector2)->void:
 			# Release stale learned-walk ownership after landing, never during a native reaction.
 			if sandbox._alive(id) and host.runtime.is_fallen(id) and not host.runtime.task_running(id) and not host.recovery.shot_locked(id) and not host.freefall_actors.has(id) and not host._awareness_busy(id):
 				_stop_learned(id)
-				if host.agents[id].get("body","Average")!="Average" and not host.monsters.relentless(id):_custom_body_rise(id,dt)
-			else:ground_wait.erase(id)
+				if not fitted and host.agents[id].get("body","Average")!="Average" and not host.monsters.relentless(id):_custom_body_rise(id,dt)
+			elif not fitted:ground_wait.erase(id)
 			continue
 		if id!=sandbox.hero and not Fighters.PROFILES.has(str(sandbox.roles[id])):
 			threats.maintain(id)
@@ -1462,9 +1464,9 @@ func tick(dt:float,player_move:Vector2)->void:
 		if id==sandbox.hero and sandbox.equipped=="Gun":_release_manual(id);continue
 		if not physical(id):continue
 		if host.agents[id].get("body","Average")!="Average" and host.runtime.is_fallen(id):
-			if not host.monsters.relentless(id):_custom_body_rise(id,dt)
+			if not fitted and not host.monsters.relentless(id):_custom_body_rise(id,dt)
 			continue
-		ground_wait.erase(id)
+		if not fitted:ground_wait.erase(id)
 		if id==sandbox.hero:
 			var pace:float=0.45 if sandbox.player_tools.crouched else 1.0
 			move(id,player_move*pace,host.yaw,(sandbox.sprint or PCBindings.down("sprint")) and not sandbox.player_tools.crouched)
@@ -1532,7 +1534,8 @@ func tick(dt:float,player_move:Vector2)->void:
 
 func _rise_stop(id:int,retry:float=1.2)->void:
 	if custom_rise.has(id) and host.agents.has(id):
-		host.runtime.stable_animator(id,PackedFloat32Array(),PackedFloat32Array())
+		if custom_rise[id].get("native_muscle",false):host.runtime.pose_target(id,PackedFloat32Array())
+		else:host.runtime.stable_animator(id,PackedFloat32Array(),PackedFloat32Array())
 	custom_rise.erase(id);ground_wait.erase(id);custom_rise_retry[id]=time+retry
 
 func _rise_ground(at:Vector3)->Vector3:
@@ -1548,7 +1551,82 @@ func _rise_write_rotation(out:PackedFloat32Array,k:int,q:Quaternion)->void:
 	q=q.normalized()
 	out[k*7+3]=q.x;out[k*7+4]=q.y;out[k*7+5]=q.z;out[k*7+6]=q.w
 
-func _custom_body_rise(id:int,dt:float)->bool:
+# Imported actors must get up with their own fitted body dimensions, not stock Homer clips.
+# Native muscle-rise uses the incoming pose as a physical target, never animation_pose/handoff.
+func _fitted_body_rise(id:int,dt:float,manual:bool=false)->bool:
+	var rt=host.runtime;var a:Dictionary=host.agents[id];var active:bool=custom_rise.has(id)
+	var requested:bool=manual or (active and bool(custom_rise[id].get("manual",false)))
+	var blocked_now:bool=not sandbox._alive(id) or host.drag_id==id or host.recovery.frozen.has(id) or host.recovery.active(id) or host.recovery.shot_locked(id) or host.freefall_actors.has(id) or host._native_owns(id) or host._awareness_busy(id) or restrained.has(id) or host._skate_owns(id) or actions.has(id) or manual_active.has(id) or player_aiming.has(id) or living.motion.owns(id) or living.motion.seated_actors.has(id) or living.vehicles.owns(id) or sandbox.player_tools.owns(id) or (host.offboard_sandbox!=null and host.offboard_sandbox.physical_actor==id and host.offboard_sandbox.pose_applied)
+	blocked_now=blocked_now or (host.injuries!=null and (host.injuries.mobility(id)<=0.0 or host.injuries.owns(id))) or rt.is_severed(id,1) or rt.is_severed(id,4) or rt.is_severed(id,12)
+	if blocked_now or (not host.auto_recovery and not requested):
+		if active:_rise_stop(id,0.65)
+		ground_wait.erase(id)
+		return false
+	var f:PackedFloat32Array=rt.part_frames(id)
+	var rest:PackedFloat32Array=a.get("custom_stand_frames",PackedFloat32Array())
+	if f.size()!=147 or rest.size()!=147:
+		if active:_rise_stop(id)
+		return false
+	var pelvis:Vector3=_p(f,0);var floor:Vector3=_rise_ground(pelvis)
+	var up:Vector3=(_p(f,12)-pelvis).normalized();var velocity:Vector3=rt.velocity(id)
+	var supported:bool=host.recovery._grounded_for_getup(id,f) or host.recovery.feet_supported(id,f)
+	if not active:
+		if time<float(custom_rise_retry.get(id,0.0)) and not manual:return false
+		if floor==Vector3.INF or not host.recovery._grounded_for_getup(id,f) or up.y>0.60 or velocity.length()>0.75:
+			ground_wait.erase(id);return false
+		ground_wait[id]=float(ground_wait.get(id,0.0))+dt
+		if float(ground_wait[id])<(1.5 if rt.task_running(id) and not rt.is_balancing(id) else 0.65) and not manual:return true
+		if manual or int(a.get("custom_recovery_attempts",0))>0:
+			# Existing Homer get-up fallback retargeted to this actor's fitted physical dimensions.
+			# This runs only after settling, and the normal clip controller checks clearance each frame.
+			if host.recovery.begin(id):
+				a["custom_recovery_attempts"]=int(a.get("custom_recovery_attempts",0))+1
+				ground_wait.erase(id);custom_rise_retry[id]=time+1.0
+				return true
+		# Unlike the kinematic clip path, floor-overlapping radius probes are not a blocker:
+		# the native solver continues enforcing all physical contact constraints.
+		host._clear_native_follow(id);rt.stable_pose(id,PackedFloat32Array(),0.0,0.0,0.0)
+		rt.stable_animator(id,PackedFloat32Array(),PackedFloat32Array())
+		rt.task(id,"stop");rt.network_enable(id,0);rt.network_lock(id,0)
+		if rt.recover(id,1.35)<0:
+			custom_rise_retry[id]=time+0.75;return false
+		var rec=host.recovery
+		var yaw:float=rec._body_heading(f)-rec._body_heading(rest)
+		var turn:=Quaternion(Vector3(0,0,1),yaw)
+		var target:PackedFloat32Array=rec._placed(rest,Vector3.ZERO,turn)
+		var from:Vector3=rec._p(target,0)
+		var to:Vector3=rec._p(f,0)
+		for i in range(21):
+			target[i*7]+=to.x-from.x;target[i*7+1]+=to.y-from.y
+		target=rec._ground_clip(target,floor.y,id)
+		custom_rise[id]={"t":0.0,"stable":0.0,"unsupported":0.0,"start":f.duplicate(),"target":target,"manual":requested,"native_muscle":true}
+		a["custom_idle_owned"]=false
+		a["custom_recovery_attempts"]=int(a.get("custom_recovery_attempts",0))+1
+	var state:Dictionary=custom_rise[id]
+	state.t=float(state.t)+dt
+	state.unsupported=0.0 if supported else float(state.unsupported)+dt
+	if floor==Vector3.INF or velocity.length()>3.5 or float(state.unsupported)>0.7:
+		_rise_stop(id,0.65);return false
+	var rec=host.recovery
+	var blend:float=smoothstep(0.0,2.2,float(state.t))
+	var start:PackedFloat32Array=state.start;var target:PackedFloat32Array=state.target
+	var pose:=PackedFloat32Array()
+	for i in range(21):rec._put(pose,rec._p(start,i).lerp(rec._p(target,i),blend),rec._q(start,i).slerp(rec._q(target,i),blend).normalized())
+	if rt.pose_target(id,pose)<0:
+		_rise_stop(id,0.75);return false
+	var desired_height:float=rec._p(target,0).z-floor.y
+	var stable:bool=up.y>0.82 and host.recovery.feet_supported(id,f) and pelvis.y-floor.y>desired_height*0.68 and velocity.length()<0.85
+	state.stable=float(state.stable)+dt if stable else 0.0
+	if float(state.stable)>0.25:
+		_rise_stop(id,0.5);rt.task(id,"balance")
+		a["custom_recovery_completions"]=int(a.get("custom_recovery_completions",0))+1
+		return true
+	if float(state.t)>6.0:
+		_rise_stop(id,0.75);rt.task(id,"balance");return false
+	return true
+
+func _custom_body_rise(id:int,dt:float,manual:bool=false)->bool:
+	if host.agents.get(id,{}).get("native_fitted",false):return _fitted_body_rise(id,dt,manual)
 	var active:bool=custom_rise.has(id)
 	var monster:bool=host.monsters.relentless(id)
 	if monster and host.auto_recovery and host.runtime.is_fallen(id) and host.runtime.task_running(id) and not host.recovery.shot_locked(id) and not host.freefall_actors.has(id) and host.runtime.velocity(id).length()<0.75:

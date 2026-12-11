@@ -701,7 +701,7 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 		if not _load_wilma() or not runtime.has_method("spawn_character"):
 			_set_status("Wilma native rig unavailable — update the native bridge");return
 		id=runtime.spawn_character(pos,0.0,wilma_character_text,body,randi(),custom)
-	elif custom_model and body=="Average":
+	elif custom_model:
 		if not runtime.has_method("spawn_fitted"):
 			_set_status("Custom rigs require the updated native bridge");return
 		body="Custom";native_fitted=true
@@ -722,7 +722,7 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 		var p:Dictionary=actor_rig[part_index]
 		if dims.size()==63 and (body!="Average" or model=="Wilma"):
 			var ratio:float=dims[part_index*3+1]/maxf(float(p["radius"]),0.001)
-			p["radius"]=dims[part_index*3+1];p["half"]=dims[part_index*3+2]
+			p["mass"]=dims[part_index*3];p["radius"]=dims[part_index*3+1];p["half"]=dims[part_index*3+2]
 			if p.get("boxed")!=null:
 				var h:Array=p["boxed"]
 				p["boxed"]=[float(h[0])*ratio,float(h[1])*ratio,float(h[2])*ratio]
@@ -751,7 +751,10 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 	agents[id]["character_model"]=model
 	if custom_model:
 		agents[id]["native_fitted"]=native_fitted
-		creator_mods.attach_character(self,id,model)
+		if not creator_mods.attach_character(self,id,model):
+			runtime.remove(id);root.queue_free();agents.erase(id)
+			_set_status("Custom character rig attachment failed");return
+		creator_mods.fit_actor_definition(agents[id],runtime,id,rig)
 	if model=="Fred":fred_skin.apply(id)
 	elif model=="Wilma":
 		root.name="Wilma_%d"%id
@@ -1337,7 +1340,7 @@ func _sync_native_network()->void:
 		else:runtime.network_hazard(id,int(packet["id"]),packet["data"])
 		if agents[id].has("custom_idle") and recovery!=null:
 			var a:Dictionary=agents[id]
-			var physical_role:bool=sandbox!=null and sandbox.brain.physical(id)
+			var physical_role:bool=manual_pose or (sandbox!=null and sandbox.brain.physical(id))
 			var desired:Vector3=native_move_inputs.get(id,Vector3.ZERO)
 			var eligible:bool=not foreign and not fighter_animation and not physical_role and runtime.is_balancing(id) and not runtime.is_fallen(id) and desired.length()<0.10 and runtime.velocity(id).length()<0.35 and recovery.feet_supported(id) and not recovery.has_cuts(id) and (not runtime.task_running(id) or runtime.is_balancing(id))
 			if eligible:
@@ -1445,6 +1448,9 @@ func _physics_process(delta:float) -> void:
 			for id in agents:
 				if sandbox!=null and (sandbox.brain.fatal_motion.has(id) or sandbox.brain.living.vehicles.owns(id) or sandbox.brain.living.motion.seated_actors.has(id) or sandbox.brain.living.motion.owns(id)):continue
 				if (injuries!=null and injuries.owns(id) and not recovery.shot_locked(id)) or _skate_owns(id) or _native_owns(id) or freefall_actors.has(id) or runtime.is_dead(id) or (sandbox!=null and (sandbox.brain.actions.has(id) or sandbox.brain.restrained.has(id) or sandbox.brain.player_aiming.has(id) or sandbox.brain.manual_active.has(id) or sandbox.brain.emotions.owns(id) or sandbox.player_tools.owns(id))):continue
+				if agents[id].get("native_fitted",false):
+					if recovery.rising(id):recovery.tick(id,1.0/60.0,false,drag_id==id,PackedFloat32Array())
+					continue
 				if _awareness_busy(id) or (sandbox!=null and sandbox.brain.custom_rise.has(id)):continue
 				if offboard_sandbox!=null and offboard_sandbox.physical_actor==id and offboard_sandbox.pose_applied:continue
 				if not player_mode and recovery.active(id) and not recovery.rising(id) and (id!=selected or taxi_drive or free_move):recovery.cancel(id)
@@ -1462,6 +1468,10 @@ func _physics_process(delta:float) -> void:
 		if injuries!=null:injuries.before_step(1.0/60.0)
 		if sandbox!=null:sandbox.brain.fatal_tick(1.0/60.0)
 		if lan!=null:lan.drive_guests()
+		# Fitted actors use live-proportion physical get-up, regardless of role.
+		if sandbox!=null and recovery!=null:
+			for id in agents:
+				if agents[id].get("native_fitted",false):sandbox.brain._custom_body_rise(id,1.0/60.0)
 		_sync_native_network()
 		var native_start:=Time.get_ticks_usec()
 		var result: int = runtime.step()
@@ -2365,6 +2375,11 @@ func _task(which:String) -> void:
 		return
 	freefall_actors.erase(selected)
 	if which == "rise":
+		if agents[selected].get("native_fitted",false) and sandbox!=null:
+			sandbox.brain.custom_rise_retry.erase(selected)
+			sandbox.brain.ground_wait[selected]=1.5
+			sandbox.brain._custom_body_rise(selected,0.0,true)
+			return
 		if agents[selected].get("body","Average")!="Average":
 			if recovery._grounded_for_getup(selected,runtime.part_frames(selected)) and recovery.recovery_clear(selected,runtime.part_frames(selected)):runtime.recover(selected,0.5)
 			return
@@ -3446,9 +3461,13 @@ func _reset_selected() -> void:
 	var body:String=agents[selected].get("body","Average")
 	var team:int=agents[selected].get("team",0)
 	var custom:PackedFloat32Array=agents[selected].get("custom",PackedFloat32Array())
+	var model:String=agents[selected].get("character_model","Homer")
+	var previous_model:String=selected_model
 	_remove_homer()
+	select_character_model(model)
 	if sandbox!=null:sandbox.spawn(role,Vector3(p.x,0,p.z),body,team,custom)
 	else:_spawn_homer(Vector3(p.x,0,p.z))
+	select_character_model(previous_model)
 
 func _reaction_toggle(on:bool,index:int) -> void:
 	if on: extra_flags |= 1<<index
@@ -3751,6 +3770,9 @@ func _hazard_tick(dt:float)->void:
 				if fire_system!=null and fire_system.active(id):continue
 				if _native_owns(id) and (recovery.shot_locked(id) or recovery.frozen.has(id) or recovery.active(id) or recovery.action_states.has(id) or drag_id==id or runtime.is_dead(id)):
 					_release_native_authority(id)
+				if agents[id].get("native_fitted",false):
+					if _native_owns(id):_release_native_authority(id)
+					continue
 				var frame:PackedFloat32Array=morpheme.native_targets.get(id,PackedFloat32Array())
 				if frame.size()!=rig.size()*7:
 					if _native_owns(id):_release_native_authority(id)
@@ -3772,6 +3794,7 @@ func _hazard_tick(dt:float)->void:
 				if id==selected:native_assist_status.text="Native Morpheme proxy owns Homer • "+morpheme.status
 				continue
 			if gta_task_holds.has(id) or taxi_holds.has(id) or (fire_system!=null and fire_system.active(id)):continue
+			if agents[id].get("native_fitted",false):continue
 			var audit:PackedFloat32Array=morpheme.sample(id)
 			if id==selected:native_assist_status.text=morpheme.status
 			if native_walk_aim.has(id):
@@ -4312,8 +4335,19 @@ func _draw_bones(id:int,nodes:Array)->void:
 	if float(agents[id].get("debug_shell",-1.0))!=shell:
 		agents[id]["debug_shell"]=shell
 		_apply_body_palette(id)
-	for n in nodes:
-		if n.visible!=(not xray or ghost):n.visible=not xray or ghost
+	var actor:Dictionary=agents[id]
+	var imported:bool=actor.has("custom_skeleton") and is_instance_valid(actor.get("custom_model_node"))
+	if imported:
+		# Keep attachment children (weapons, effects) alive without rendering Homer proxies.
+		actor.custom_model_node.visible=not xray
+		var proxy_debug:bool=ghost and shell>0.02
+		for n in nodes:
+			n.visible=true
+			n.layers=int(n.get_meta("custom_proxy_layers",1)) if proxy_debug else 0
+			n.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	else:
+		for n in nodes:
+			if n.visible!=(not xray or ghost):n.visible=not xray or ghost
 	var meat=_meat_for(id)
 	var overlay:bool=show_bones and not xray and debug_opacities[skeleton_style]>0.001 and _skate_visual_actor(id)
 	if not xray and not overlay and (meat==null or not meat.enabled or meat.hit_flash.is_empty()):
@@ -4408,6 +4442,7 @@ func _native_owns(id:int)->bool:
 	return morpheme!=null and morpheme.enabled and morpheme_mode==3 and morpheme.authority.has(id)
 
 func _native_wants_control(id:int)->bool:
+	if agents.get(id,{}).get("native_fitted",false):return false
 	if sandbox!=null and sandbox.brain.fatal_motion.has(id):return false
 	if _skate_owns(id) or (offboard_sandbox!=null and offboard_sandbox.owns(id)) or (injuries!=null and injuries.owns(id)):return false
 	if fire_system!=null and fire_system.active(id):return false
@@ -4474,6 +4509,7 @@ func _click_walk_tick(dt:float)->void:
 	else:_walk_actor(id,move,heading,dt,false)
 
 func _walk_actor(id:int,move:Vector2,heading:float,dt:float,held:bool,run:bool=false)->void:
+	if sandbox!=null and sandbox.brain.custom_rise.has(id):return
 	if float(agents[id]["health"])<=0.0:return
 	if injuries!=null:
 		var mobility:float=injuries.mobility(id)

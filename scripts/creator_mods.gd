@@ -271,19 +271,44 @@ func attach_character(host,id:int,key:String)->bool:
 		bind_rot.append(native.inverse()*Quaternion(direction(d.bones,i),direction(reference,i)))
 	var mi:=MeshInstance3D.new();mi.name="ImportedModel";mi.mesh=res.mesh;mi.skin=res.skin;a.root.add_child(mi);mi.skeleton=mi.get_path_to(skeleton)
 	# Physics/debug shells remain present for all the existing controllers.
-	for node in a.nodes:node.hide()
+	for node in a.nodes:
+		node.set_meta("custom_proxy_layers",node.layers);node.layers=0
+		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for eye in a.face:eye.queue_free()
 	a.face=[];a["custom_model_node"]=mi;a["custom_skeleton"]=skeleton;a["custom_bind_rot"]=bind_rot;a["custom_rig_bones"]=d.bones
 	if a.get("native_fitted",false) and not d.get("idle",{}).is_empty():
 		a["custom_idle"]=d.idle.duplicate(true);a["custom_idle_bind"]=Author.bind_idle(host.runtime,id,d.bones);a["custom_idle_owned"]=false
 	return true
+func fit_actor_definition(a:Dictionary,runtime,id:int,reference:Array)->void:
+	# Store actual fitted rest frames for procedural recovery. Keep native joint ownership intact.
+	var f:PackedFloat32Array=runtime.part_frames(id)
+	var dims:PackedFloat32Array=runtime.body_dimensions(id)
+	if f.size()!=147 or dims.size()!=63:return
+	a["custom_stand_frames"]=f.duplicate()
+	var fitted:Array=a.rig
+	var root:=Vector3(f[0],f[1],f[2]);var original_root:=v(fitted[0].frame.pos)
+	for i in range(21):
+		var j:int=i*7;var p:=Vector3(f[j],f[j+1],f[j+2]);var q:=Quaternion(f[j+3],f[j+4],f[j+5],f[j+6]).normalized()
+		fitted[i].frame={"pos":arr(p-root+original_root),"rot":[q.x,q.y,q.z,q.w]}
+		fitted[i].mass=dims[i*3];fitted[i].radius=dims[i*3+1];fitted[i].half=dims[i*3+2]
+		# Native fit scales the child anchor by its axial body scale. Reconnect the parent
+		# to the same measured world pivot to keep retargeted animation frames coherent.
+		if i>0:
+			var parent:int=int(fitted[i].parent);var k:int=parent*7
+			var pp:=Vector3(f[k],f[k+1],f[k+2]);var pq:=Quaternion(f[k+3],f[k+4],f[k+5],f[k+6]).normalized()
+			var half:float=float(reference[i].half)
+			var scale:float=dims[i*3+2]/half if half>0.0001 else dims[i*3+1]/maxf(0.001,float(reference[i].radius))
+			var anchor:=v(reference[i].anchor)*scale
+			fitted[i].anchor=arr(anchor);fitted[i].anchor_parent=arr(pq.inverse()*(p+q*anchor-pp))
+	fitted[0]["model_slot"]="fitted"
 func update_character(a:Dictionary,runtime,id:int)->void:
 	if not a.has("custom_skeleton"):return
 	var skeleton:Skeleton3D=a.custom_skeleton;var rotations:Array=a.custom_bind_rot
 	if a.get("native_fitted",false):
-		apply_native_pose(runtime,id,skeleton,a.custom_rig_bones);return
+		# Never silently leave the skin at its bind pose if a retarget packet is unavailable.
+		if apply_native_pose(runtime,id,skeleton,a.custom_rig_bones):return
 	for i in range(21):
-		var node:Node3D=a.nodes[i];node.hide()
+		var node:Node3D=a.nodes[i]
 		skeleton.set_bone_pose_position(i,node.position);skeleton.set_bone_pose_rotation(i,node.quaternion*rotations[i])
 func spawn_object(host,key:String,at:Vector3)->void:
 	if not entries.has(key):return

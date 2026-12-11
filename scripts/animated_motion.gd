@@ -116,8 +116,11 @@ func _load_male_asset_rotations()->bool:
 	male_asset_rotations.clear()
 	for part in data.parts:male_asset_rotations.append(_asset_quat(part.frame))
 	return true
+func _fitted(id:int)->bool:
+	var local:Array=actor_rigs.get(id,[])
+	return local.size()==N and local[0].get("model_slot","")=="fitted"
 func _connected_pose(id:int,f:PackedFloat32Array)->PackedFloat32Array:
-	if not _wilma(id) or f.size()!=N*7 or has_cuts(id):return f
+	if not (_wilma(id) or _fitted(id)) or f.size()!=N*7 or has_cuts(id):return f
 	var local:Array=actor_rigs[id]
 	var out:=f.duplicate()
 	for i in range(1,N):
@@ -130,7 +133,7 @@ func _sample_actor(id:int,name:String,phase:float)->PackedFloat32Array:
 	if _wilma(id) and name in ["wilma_idle","idle","civilian_idle","bandit_idle","cop_idle"] and not wilma_idle_clip.is_empty():
 		return _connected_pose(id,_sample("wilma_idle",phase))
 	var f:=_sample(name,phase)
-	if not _wilma(id) or f.size()!=N*7 or not _load_male_asset_rotations():return f
+	if not (_wilma(id) or _fitted(id)) or f.size()!=N*7 or not _load_male_asset_rotations():return f
 	var local:Array=actor_rigs[id]
 	var out:=f.duplicate()
 	for i in range(N):
@@ -221,6 +224,12 @@ func recovery_clear(id:int,f:PackedFloat32Array)->bool:
 		var n:Vector3=_p(f,i);var at:=Vector3(n.x,n.z,-n.y)
 		var shape:=SphereShape3D.new();shape.radius=maxf(.025,float(local_rig[i]["radius"])*.60)
 		var query:=PhysicsShapeQueryParameters3D.new();query.shape=shape;query.transform=Transform3D(Basis.IDENTITY,at);query.collision_mask=1
+		if _fitted(id):
+			# The fitted collision hull may touch the floor even when the small interior probe
+			# overlaps its surface. Exclude only the supporting walkable collider, never walls.
+			var support:Dictionary=world.direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(at+Vector3.UP*0.03,at-Vector3.UP*(shape.radius+0.05),1))
+			if not support.is_empty() and Vector3(support.normal).y>0.65 and at.y>=Vector3(support.position).y-0.015:
+				query.exclude=[support.rid]
 		if not world.direct_space_state.intersect_shape(query,1).is_empty():return false
 	return true
 func _fresh(id:int,f:PackedFloat32Array,prev:PackedFloat32Array,dt:float)->bool:

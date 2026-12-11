@@ -542,7 +542,7 @@ func tick(dt:float,move:Vector2)->void:
 	var reevaluate:=ai_clock>=0.16
 	if reevaluate:ai_clock=0.0
 	for id in studio.agents.keys():
-		if studio._skate_owns(id):continue
+		if studio._skate_owns(id) or brain.custom_rise.has(id):continue
 		if studio.click_walk_id==id and id!=hero:continue
 		if not roles.has(id) or studio.agents[id].has("lan_guest"):continue
 		if studio.session_mode==5 and id==hero:
@@ -577,7 +577,8 @@ func tick(dt:float,move:Vector2)->void:
 			studio.recovery.gait="walk" if player_tools.crouched else ("sprint" if sprint else ("run" if PCBindings.down("sprint") else "walk"))
 			studio.runtime.walk(id,0.0,0.0,studio.yaw)
 			# Hero is explicitly original animation locomotion, independent of native walk toggle.
-			if not studio._awareness_busy(id):studio.recovery.locomotion(id,move*(0.45 if player_tools.crouched else 1.0),studio.yaw,dt,false,studio.get_world_3d())
+			if studio.agents[id].get("native_fitted",false):studio._walk_actor(id,move*(0.45 if player_tools.crouched else 1.0),studio.yaw,dt,false,sprint)
+			elif not studio._awareness_busy(id):studio.recovery.locomotion(id,move*(0.45 if player_tools.crouched else 1.0),studio.yaw,dt,false,studio.get_world_3d())
 		elif roles[id]!="Homer" and ai_enabled:
 			if reevaluate:_brain(id)
 			var b:Dictionary=brains[id]
