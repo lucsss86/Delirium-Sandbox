@@ -1,6 +1,7 @@
 extends RefCounted
 ## Data-only user mods. Imported files are never loaded as scripts or Godot resources.
 const Author=preload("res://scripts/creator_authoring.gd")
+const Binding=preload("res://scripts/physical_binding.gd")
 const MAX_MANIFEST=512*1024
 const ROOT="user://phoria_mods"
 const MAX_BYTES=32*1024*1024
@@ -35,7 +36,7 @@ func valid(d:Variant)->bool:
 		if not d.get("bones") is Array or d.bones.size()!=21:return false
 		for b in d.bones:
 			if not finite_vec(b):return false
-		if not Author.valid(d):return false
+		if not Author.valid(d) or not Binding.valid(d):return false
 		var weight:Variant=d.get("weight",77.0)
 		if not (weight is float or weight is int) or not is_finite(float(weight)) or weight<30 or weight>300:return false
 	elif d.get("type")=="object":
@@ -259,7 +260,7 @@ func resources(id:String)->Dictionary:
 		res.skin=skin
 	if cache.size()>=(3 if OS.has_feature("mobile") else 6):cache.erase(cache.keys()[0])
 	cache[id]=res;return res
-func attach_character(host,id:int,key:String)->bool:
+func attach_character(host,id:int,key:String,binding_ref:Dictionary={})->bool:
 	var res:=resources(key)
 	if res.is_empty():return false
 	var a:Dictionary=host.agents[id];var skeleton:=Skeleton3D.new();skeleton.name="ImportedSkeleton";a.root.add_child(skeleton)
@@ -279,7 +280,11 @@ func attach_character(host,id:int,key:String)->bool:
 		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for eye in a.face:eye.queue_free()
 	a.face=[];a["custom_model_node"]=mi;a["custom_skeleton"]=skeleton;a["custom_bind_rot"]=bind_rot;a["custom_rig_bones"]=d.bones
-	if a.get("native_fitted",false) and not d.get("idle",{}).is_empty():
+	if Binding.enabled(d):
+		var state:=Binding.configure(skeleton,mi,binding_ref,host.runtime.body_dimensions(id),frames)
+		if state.is_empty():return false
+		a["physical_binding_state"]=state
+	elif a.get("native_fitted",false) and not d.get("idle",{}).is_empty():
 		a["custom_idle"]=d.idle.duplicate(true);a["custom_idle_bind"]=Author.bind_idle(host.runtime,id,d.bones);a["custom_idle_owned"]=false
 	return true
 func fit_actor_definition(a:Dictionary,runtime,id:int,reference:Array)->void:
@@ -307,6 +312,8 @@ func fit_actor_definition(a:Dictionary,runtime,id:int,reference:Array)->void:
 func update_character(a:Dictionary,runtime,id:int)->void:
 	if not a.has("custom_skeleton"):return
 	var skeleton:Skeleton3D=a.custom_skeleton;var rotations:Array=a.custom_bind_rot
+	if a.has("physical_binding_state"):
+		Binding.drive(skeleton,runtime.part_frames(id),a.physical_binding_state);return
 	if a.get("native_fitted",false):
 		# Never silently leave the skin at its bind pose if a retarget packet is unavailable.
 		if apply_native_pose(runtime,id,skeleton,a.custom_rig_bones):return
