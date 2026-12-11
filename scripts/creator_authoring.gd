@@ -25,6 +25,7 @@ static func valid(d:Dictionary)->bool:
 	var idle:Variant=d.get("idle",{})
 	if not idle is Dictionary:return false
 	if idle.is_empty():return true
+	if not number(idle.get("tone",0.30),0,1) or not number(idle.get("damping",0.72),0.4,1.3):return false
 	if not number(idle.get("strength",0.65),0,1) or not number(idle.get("legs",0.0),0,0.25) or not number(idle.get("duration",3.0),0.25,20):return false
 	for key in ["a","b"]:
 		if not idle.has(key):
@@ -105,6 +106,10 @@ static func bind_idle(runtime,id:int,bones:Array)->Dictionary:
 	for i in range(21):
 		offsets.append(q[i].inverse()*(physical_pos(f,i)-p[i]));rotations.append((q[i].inverse()*physical_rot(f,i)).normalized())
 	return {"offsets":offsets,"rotations":rotations,"pelvis":physical_rot(f,0)}
+static func bind_body_idle(runtime,id:int)->Dictionary:
+	var f:PackedFloat32Array=runtime.part_frames(id)
+	if f.size()!=147:return {}
+	return {"body_rest":f,"pelvis":physical_rot(f,0)}
 static func target(runtime,id:int,bones:Array,idle:Dictionary,bind:Dictionary,time:float)->PackedFloat32Array:
 	if idle.is_empty() or bind.is_empty():return PackedFloat32Array()
 	var f:PackedFloat32Array=runtime.part_frames(id)
@@ -113,6 +118,14 @@ static func target(runtime,id:int,bones:Array,idle:Dictionary,bind:Dictionary,ti
 	var yaw:=Quaternion(Vector3.UP,atan2(-facing.x,-facing.z)) if Vector2(facing.x,facing.z).length()>0.1 else Quaternion.IDENTITY
 	var q:=idle_rotations(idle,time)
 	for i in range(21):q[i]=(yaw*q[i]).normalized()
+	if bind.has("body_rest"):
+		var rest:PackedFloat32Array=bind.body_rest
+		var result:=PackedFloat32Array()
+		for i in range(21):
+			# PSAnimate consumes orientations; positions remain native and are not teleported.
+			var r:Quaternion=ZUP.inverse()*q[i]*physical_rot(rest,i)
+			result.append_array(PackedFloat32Array([f[i*7],f[i*7+1],f[i*7+2],r.x,r.y,r.z,r.w]))
+		return result
 	var root:Vector3=physical_pos(f,0)-q[0]*bind.offsets[0]
 	var p:=positions(bones,q,root);var out:=PackedFloat32Array();var inv:=ZUP.inverse()
 	for i in range(21):
@@ -124,4 +137,9 @@ static func follow_idle(runtime,id:int,bones:Array,idle:Dictionary,bind:Dictiona
 	if frames.size()!=147:return false
 	# PSAnimate stable yields to native reactions. Lower body is optional and capped.
 	var u:float=float(idle.get("strength",0.65));var l:float=float(idle.get("legs",0.0))
+	if runtime.has_method("soft_idle"):
+		return runtime.soft_idle(id,frames,u,l,float(idle.get("tone",0.30)),float(idle.get("damping",0.72)))>=0
 	return runtime.stable_pose(id,frames,u,l,u*0.7)>=0
+static func stop_idle(runtime,id:int)->void:
+	if runtime.has_method("soft_idle"):runtime.soft_idle(id,PackedFloat32Array(),0.0,0.0,0.0,0.72)
+	else:runtime.stable_pose(id,PackedFloat32Array(),0.0,0.0,0.0)

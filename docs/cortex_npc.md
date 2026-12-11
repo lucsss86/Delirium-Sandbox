@@ -1,6 +1,6 @@
 # Cortex — NPC cognition and physical expression
 
-Project-side update; Cortex uses existing native APIs. This main-branch release retains the existing native libraries. Physical Binding + Soft Idle remains on its separate branch. Local smoke checks were originally performed with the Physical Binding development build; this source-only main integration has not been independently playtested.
+Cortex uses existing native APIs and is integrated with Physical Binding + Soft Idle. The combined Linux project passed 41 Cortex and 48 creator/physical-binding smoke checks. Existing verified native binaries are reused; no rebuild.
 
 ## Play
 

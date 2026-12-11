@@ -2,6 +2,9 @@ extends Control
 ## Separate viewport: no gameplay camera/input or editor state is mutated.
 const Mods=preload("res://scripts/creator_mods.gd")
 const Author=preload("res://scripts/creator_authoring.gd")
+const Binding=preload("res://scripts/physical_binding.gd")
+var test_bound:Dictionary={}
+var test_preset:String="Average"
 var mesh_selection:Dictionary={}
 var mesh_surface:int=0
 var brush_radius:float=24.0
@@ -79,7 +82,7 @@ func open(studio,registry,type:String)->void:
 	_button(bar,"Import GLB",_choose_model);_button(bar,"Import Mod",_choose_mod);_button(bar,"Close",close)
 	var tab_scroll:=ScrollContainer.new();tab_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;layout.add_child(tab_scroll)
 	var tabs:=HBoxContainer.new();tab_scroll.add_child(tabs)
-	for tab in (["Rig","Mesh Rig","Pose","Idle","Auto Rig","Simulate","Export Mod"] if kind=="character" else ["Collision","Properties","Simulate","Export Mod"]):_button(tabs,tab,_set_mode.bind(tab))
+	for tab in (["Rig","Mesh Rig","Body Binding","Pose","Idle","Auto Rig","Simulate","Export Mod"] if kind=="character" else ["Collision","Properties","Simulate","Export Mod"]):_button(tabs,tab,_set_mode.bind(tab))
 	var body:=HBoxContainer.new();body.size_flags_vertical=Control.SIZE_EXPAND_FILL;layout.add_child(body)
 	var left:=VBoxContainer.new();left.custom_minimum_size.x=126;body.add_child(left)
 	var lbl:=Label.new();lbl.text="HIERARCHY" if kind=="character" else "COLLIDERS";left.add_child(lbl)
@@ -149,6 +152,7 @@ func _set_mode(tab:String)->void:
 		_build_pose()
 		if mode=="Idle" and draft.get("idle",{}).has("a"):_load_idle("a")
 	_update_visibility()
+	if mode=="Body Binding" and not draft.is_empty() and Binding.enabled(draft):_fit_ghost()
 	_refresh();overlay.queue_redraw()
 func _refresh()->void:
 	list.clear()
@@ -163,6 +167,8 @@ func _refresh()->void:
 	selected=clampi(selected,0,list.item_count-1);list.select(selected)
 	if mode=="Export Mod":
 		_button(details,"Save to catalog",_save);_button(details,"Export .phoriamod",_choose_export);_button(details,"Import .phoriamod",_choose_mod)
+	elif mode=="Body Binding" and kind=="character":
+		_body_binding_tools()
 	elif mode=="Mesh Rig" and kind=="character":
 		_mesh_tools()
 	elif mode=="Idle" and kind=="character":
@@ -198,9 +204,62 @@ func _record()->void:
 func _undo()->void:
 	if history.is_empty():return
 	var h:Dictionary=history.pop_back();draft=h.draft;pose_points=h.pose;pose_twists=h.get("twists",[]);pose_rotation_override=h.get("rotations",[]);_clear_ghost(ghost_fitted);_update_pose();_refresh()
+	if mode=="Body Binding" and Binding.enabled(draft):_fit_ghost()
 func _property(value:float,key:String)->void:
 	draft[key]=value
 	if kind=="character" and key=="weight":_clear_ghost(ghost_fitted)
+func _body_binding_tools()->void:
+	_toggle("Use physical body binding",Binding.enabled(draft),_binding_toggle)
+	if not Binding.enabled(draft):
+		_note("Legacy fitted mode stays unchanged until enabled.");return
+	var row:Array=draft.physical_binding.edits[selected]
+	for i in range(3):_number("Local offset "+["X","Y","Z"][i],float(row[i]),-0.5,0.5,_binding_edit.bind(i))
+	_number("Collider width",float(row[3]),0.35,2.5,_binding_edit.bind(3))
+	_number("Collider length",float(row[4]),0.35,2.5,_binding_edit.bind(4))
+	_button(details,"Use stock Homer joints",_binding_joints.bind(false))
+	_button(details,"Copy mesh rig joints to physics",_binding_joints.bind(true))
+	_button(details,"Reset selected part",_binding_reset)
+	_button(details,"Refresh physical preview",_fit_ghost)
+	_button(details,"Undo",_undo)
+	var preset:=OptionButton.new()
+	var names:Array=["Average","Small","Large","Lanky","Fat","Stocky","Waddler","Guard","Brute","Brawler","Bruiser","Random"]
+	for n in names:preset.add_item(n)
+	preset.select(maxi(0,names.find(test_preset)))
+	preset.item_selected.connect(func(i):test_preset=names[i])
+	details.add_child(preset)
+	_button(details,"Simulate selected body type",_binding_simulate)
+	_note("Drag green physical centres, or enter local offsets and width/length. Mesh weights stay in Mesh Rig. Average is the authored body; other types deform the same mesh. Refresh to inspect native colliders before saving.")
+func _binding_simulate()->void:
+	_set_mode("Simulate");_start_test()
+func _binding_toggle(on:bool)->void:
+	_record()
+	if on:draft.physical_binding=Binding.fresh();_fit_ghost()
+	else:draft.erase("physical_binding");_clear_ghost(ghost_fitted)
+	_refresh()
+func _binding_edit(value:float,axis:int)->void:
+	_record()
+	var row:Array=draft.physical_binding.edits[selected]
+	var old:float=float(row[axis]);row[axis]=value
+	if ghost_fitted.get_child_count()==21:
+		var g:MeshInstance3D=ghost_fitted.get_child(selected)
+		if axis<3:
+			var delta:=Vector3.ZERO;delta[axis]=value-old;g.position+=g.quaternion*delta
+		elif g.mesh is CapsuleMesh:
+			var cap:CapsuleMesh=g.mesh
+			var half:float=maxf(0.0,cap.height*0.5-cap.radius)
+			var radius:float=cap.radius
+			if axis==3:radius*=value/maxf(old,0.001)
+			else:half*=value/maxf(old,0.001)
+			cap.height=2.0*(half+radius);cap.radius=radius;cap.height=2.0*(half+radius)
+		elif g.mesh is BoxMesh:
+			var box:BoxMesh=g.mesh
+			var ratio:float=value/maxf(old,0.001)
+			box.size*=Vector3(ratio,1,ratio) if axis==3 else Vector3(1,ratio,1)
+	overlay.queue_redraw()
+func _binding_reset()->void:
+	_record();draft.physical_binding.edits[selected]=Binding.DEFAULT.duplicate();_fit_ghost();_refresh()
+func _binding_joints(copy_mesh:bool)->void:
+	_record();draft.physical_binding.joints=draft.bones.duplicate(true) if copy_mesh else [];_fit_ghost();_refresh()
 func _set_axis(value:float,axis:int)->void:
 	_record();var p:=_point(selected);p[axis]=value;_move_point(selected,p);overlay.queue_redraw()
 func _box_size(value:float,axis:int)->void:
@@ -239,9 +298,21 @@ func _add_box()->void:
 func _remove_box()->void:
 	if draft.boxes.size()<=1:return
 	_record();draft.boxes.remove_at(selected);selected=mini(selected,draft.boxes.size()-1);_refresh()
-func _point(i:int)->Vector3:return Mods.v((pose_points if _posing() else draft.bones)[i]) if kind=="character" else Mods.v(draft.boxes[i].center)
+func _point(i:int)->Vector3:
+	if kind=="character" and mode=="Body Binding" and Binding.enabled(draft) and ghost_fitted.get_child_count()==21:return ghost_fitted.get_child(i).position
+	return Mods.v((pose_points if _posing() else draft.bones)[i]) if kind=="character" else Mods.v(draft.boxes[i].center)
 func _move_point(i:int,p:Vector3)->void:
 	if kind=="object":draft.boxes[i].center=Mods.arr(p);return
+	if mode=="Body Binding":
+		if not Binding.enabled(draft) or ghost_fitted.get_child_count()!=21:return
+		var ghost:Node3D=ghost_fitted.get_child(i)
+		var row:Array=draft.physical_binding.edits[i]
+		var delta:Vector3=ghost.quaternion.inverse()*(p-ghost.position)
+		var old:=Vector3(row[0],row[1],row[2])
+		var next:Vector3=(old+delta).clamp(Vector3.ONE*-0.5,Vector3.ONE*0.5)
+		for axis in range(3):row[axis]=next[axis]
+		ghost.position+=ghost.quaternion*(next-old)
+		return
 	if _posing():pose_rotation_override.clear()
 	var points:Array=pose_points if _posing() else draft.bones
 	if _posing() and i in [3,6,16,20]:
@@ -394,6 +465,16 @@ func _start_test()->void:
 	var numbers:String=FileAccess.get_file_as_string("res://assets/gtaiv/number_profiles/"+host.number_profile+".txt") if host.number_profile!="stock" else ""
 	var exe:String=FileAccess.get_file_as_string("user://gta-exe-path.txt").strip_edges() if FileAccess.file_exists("user://gta-exe-path.txt") else ""
 	if not test_runtime.initialize_assets(profile,tasks,exe,numbers):_text("Native simulation initialization failed");test_runtime=null;return
+	if Binding.enabled(draft):
+		var binding_reference:Dictionary=Binding.capture_reference(test_runtime,draft)
+		if binding_reference.is_empty():_text("Physical edits need the updated SDK and bridge");test_runtime=null;return
+		test_id=Binding.spawn(test_runtime,draft,Vector3.ZERO,test_preset)
+		if test_id<0:_text("Bound native spawn failed");test_runtime=null;return
+		_build_pose()
+		test_bound=Binding.configure(pose_skeleton,model,binding_reference,test_runtime.body_dimensions(test_id),test_runtime.part_frames(test_id))
+		if test_bound.is_empty():_stop_test();_text("Physical skin binding failed");return
+		test_idle_bind=Author.bind_body_idle(test_runtime,test_id);test_idle_time=0.0
+		_text("Native physical binding running: "+test_preset);return
 	if not test_runtime.has_method("spawn_fitted"):_text("Update native bridge for fitted rigs");test_runtime=null;return
 	var joints:=Mods.native_joints(draft)
 	var warnings:String=test_runtime.rig_validate(joints)
@@ -412,7 +493,7 @@ func _stop_test()->void:
 	if test_runtime!=null:
 		if test_id>=0:test_runtime.remove(test_id)
 		test_runtime=null;test_id=-1
-	test_idle_bind={};test_idle_owned=false;test_idle_time=0.0
+	test_bound={};test_idle_bind={};test_idle_owned=false;test_idle_time=0.0
 	if is_instance_valid(model):model.show();_clear_pose()
 	if is_instance_valid(grid_node) and not data.is_empty():grid_node.position.y=data.bounds.position.y if kind=="object" else 0.0
 func _physics_process(_dt:float)->void:
@@ -421,10 +502,14 @@ func _physics_process(_dt:float)->void:
 	var idle:Dictionary=draft.get("idle",{})
 	if not idle.is_empty():
 		if test_runtime.is_balancing(test_id) and not test_runtime.is_fallen(test_id) and test_runtime.velocity(test_id).length()<0.35 and (test_runtime.contact(test_id,3) or test_runtime.contact(test_id,6)):
-			test_idle_owned=Author.follow_idle(test_runtime,test_id,draft.bones,idle,test_idle_bind,test_idle_time)
+			var accepted:bool=Author.follow_idle(test_runtime,test_id,draft.bones,idle,test_idle_bind,test_idle_time)
+			if not accepted and test_idle_owned:Author.stop_idle(test_runtime,test_id)
+			test_idle_owned=accepted
 		elif test_idle_owned:
-			test_runtime.stable_pose(test_id,PackedFloat32Array(),0.0,0.0,0.0);test_idle_owned=false
-	test_runtime.step();Mods.apply_native_pose(test_runtime,test_id,pose_skeleton,draft.bones)
+			Author.stop_idle(test_runtime,test_id);test_idle_owned=false
+	test_runtime.step()
+	if not test_bound.is_empty():Binding.drive(pose_skeleton,test_runtime.part_frames(test_id),test_bound)
+	else:Mods.apply_native_pose(test_runtime,test_id,pose_skeleton,draft.bones)
 func close()->void:
 	_stop_test();host.running=saved_running;host.creator_studio=null;Input.mouse_mode=saved_mouse
 	if host.catalog!=null:host.catalog._category("Models" if kind=="character" else "Objects")
@@ -531,7 +616,9 @@ func _idle_tools()->void:
 	_button(details,"Load pose A",_load_idle.bind("a"));_button(details,"Load pose B",_load_idle.bind("b"))
 	_button(details,"Remove loop pose B",_remove_idle_b);_button(details,"Remove custom idle",_remove_idle)
 	var idle:Dictionary=draft.get("idle",{})
-	_number("Upper muscle follow",float(idle.get("strength",0.65)),0,1,_idle_property.bind("strength"))
+	_number("Pose influence",float(idle.get("strength",0.65)),0,1,_idle_property.bind("strength"))
+	_number("Muscle tone (soft to firm)",float(idle.get("tone",0.30)),0,1,_idle_property.bind("tone"))
+	_number("Idle damping ratio",float(idle.get("damping",0.72)),0.4,1.3,_idle_property.bind("damping"))
 	_number("Leg follow (max .25)",float(idle.get("legs",0)),0,0.25,_idle_property.bind("legs"))
 	_number("Loop seconds",float(idle.get("duration",3.0)),0.25,20,_idle_property.bind("duration"))
 	_button(details,"Reset pose",_reset_pose);_button(details,"Undo",_undo);_button(details,"Test idle in Euphoria",_test_idle)
@@ -541,7 +628,7 @@ func _pose_rotations()->Array:
 func _set_twist(value:float)->void:
 	_record();pose_rotation_override.clear();pose_twists[selected]=deg_to_rad(value);_update_pose()
 func _ensure_idle()->Dictionary:
-	if not draft.has("idle") or draft.idle.is_empty():draft.idle={"a":_pose_rotations(),"strength":0.65,"legs":0.0,"duration":3.0}
+	if not draft.has("idle") or draft.idle.is_empty():draft.idle={"a":_pose_rotations(),"strength":0.65,"tone":0.30,"damping":0.72,"legs":0.0,"duration":3.0}
 	return draft.idle
 func _idle_property(value:float,key:String)->void:_ensure_idle()[key]=value
 func _save_idle(key:String)->void:
@@ -610,8 +697,8 @@ func _fit_ghost()->void:
 	var profile:=FileAccess.get_file_as_string(path)
 	var numbers:String=FileAccess.get_file_as_string("res://assets/gtaiv/number_profiles/"+host.number_profile+".txt") if host.number_profile!="stock" else ""
 	if not rt.initialize_assets(profile,"","",numbers):_text("Fitted ghost runtime unavailable");return
-	var id:int=rt.spawn_fitted(Vector3.ZERO,Mods.native_joints(draft),float(draft.get("weight",77)))
-	if id<0:_text("Fitted ghost unavailable: "+str(rt.last_error()));return
+	var id:int=Binding.spawn(rt,draft,Vector3.ZERO,"Average") if Binding.enabled(draft) else rt.spawn_fitted(Vector3.ZERO,Mods.native_joints(draft),float(draft.get("weight",77)))
+	if id<0:_text("Physical ghost unavailable (check matching SDK/bridge): "+str(rt.last_error()));return
 	var dims:PackedFloat32Array=rt.body_dimensions(id);var frames:PackedFloat32Array=rt.part_frames(id)
 	var d:Variant=JSON.parse_string(profile);_clear_ghost(ghost_fitted)
 	if dims.size()==63 and frames.size()==147:

@@ -1,5 +1,6 @@
 extends Node3D
 ## Godot displays native Delirium transforms. There are NO Godot rigid bodies for Homer.
+const PhysicalBinding = preload("res://scripts/physical_binding.gd")
 const ZUP := Quaternion(Vector3.RIGHT, -PI / 2.0)
 const MAX_AGENTS := 128
 const CityMap=preload("res://scripts/living_city.gd")
@@ -692,15 +693,23 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 	var pos := Vector3(0,0.015,0) if agents.is_empty() else Vector3(1.1 + float(agents.size()%12)*1.1,0.015,-0.7-float(agents.size()/12)*1.5)
 	if at.is_finite(): pos = at + Vector3.UP*0.015
 	var model:String=selected_model
-	if role_internal in ["Mutated Homer","Distorted Homer"]:model="Homer"
+	if role_internal in ["Mutated Homer","Distorted Homer"] and not (creator_mods.entries.has(model) and PhysicalBinding.enabled(creator_mods.entries[model])):model="Homer"
 	var id:int=-1
 	var custom_model:bool=creator_mods.entries.has(model) and creator_mods.entries[model].type=="character"
 	var native_fitted:bool=false
+	var bound_model:bool=custom_model and PhysicalBinding.enabled(creator_mods.entries[model])
+	var binding_ref:Dictionary={}
 	if custom_model and creator_mods.resources(model).is_empty():_set_status("Custom character import failed");return
 	if model=="Wilma":
 		if not _load_wilma() or not runtime.has_method("spawn_character"):
 			_set_status("Wilma native rig unavailable — update the native bridge");return
 		id=runtime.spawn_character(pos,0.0,wilma_character_text,body,randi(),custom)
+	elif bound_model:
+		var entry:Dictionary=creator_mods.entries[model]
+		binding_ref=PhysicalBinding.capture_reference(runtime,entry)
+		if binding_ref.is_empty():_set_status("Body binding needs the matching native SDK/bridge for authored edits");return
+		id=PhysicalBinding.spawn(runtime,entry,pos,body,randi(),custom)
+		native_fitted=PhysicalBinding.manual(entry) or body!="Average"
 	elif custom_model:
 		if not runtime.has_method("spawn_fitted"):
 			_set_status("Custom rigs require the updated native bridge");return
@@ -720,7 +729,7 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 	if model=="Wilma":actor_rig[0]["model_slot"]="wilma"
 	for part_index in range(actor_rig.size()):
 		var p:Dictionary=actor_rig[part_index]
-		if dims.size()==63 and (body!="Average" or model=="Wilma"):
+		if dims.size()==63 and (body!="Average" or model=="Wilma" or bound_model):
 			var ratio:float=dims[part_index*3+1]/maxf(float(p["radius"]),0.001)
 			p["mass"]=dims[part_index*3];p["radius"]=dims[part_index*3+1];p["half"]=dims[part_index*3+2]
 			if p.get("boxed")!=null:
@@ -751,10 +760,10 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 	agents[id]["character_model"]=model
 	if custom_model:
 		agents[id]["native_fitted"]=native_fitted
-		if not creator_mods.attach_character(self,id,model):
+		if not creator_mods.attach_character(self,id,model,binding_ref):
 			runtime.remove(id);root.queue_free();agents.erase(id)
 			_set_status("Custom character rig attachment failed");return
-		creator_mods.fit_actor_definition(agents[id],runtime,id,rig)
+		if native_fitted:creator_mods.fit_actor_definition(agents[id],runtime,id,rig)
 	if model=="Fred":fred_skin.apply(id)
 	elif model=="Wilma":
 		root.name="Wilma_%d"%id
@@ -1344,10 +1353,12 @@ func _sync_native_network()->void:
 			var desired:Vector3=native_move_inputs.get(id,Vector3.ZERO)
 			var eligible:bool=not foreign and not fighter_animation and not physical_role and runtime.is_balancing(id) and not runtime.is_fallen(id) and desired.length()<0.10 and runtime.velocity(id).length()<0.35 and recovery.feet_supported(id) and not recovery.has_cuts(id) and (not runtime.task_running(id) or runtime.is_balancing(id))
 			if eligible:
-				a["custom_idle_owned"]=creator_mods.Author.follow_idle(runtime,id,a.custom_rig_bones,a.custom_idle,a.custom_idle_bind,sim_elapsed+float(id)*0.73)
+				var accepted:bool=creator_mods.Author.follow_idle(runtime,id,a.custom_rig_bones,a.custom_idle,a.custom_idle_bind,sim_elapsed+float(id)*0.73)
+				if not accepted and a.get("custom_idle_owned",false):creator_mods.Author.stop_idle(runtime,id)
+				a["custom_idle_owned"]=accepted
 			elif a.get("custom_idle_owned",false):
 				# Do not clear a new foreign owner's pose. The native short timeout handles handoff.
-				if not foreign and not fighter_animation and not physical_role:runtime.stable_pose(id,PackedFloat32Array(),0.0,0.0,0.0)
+				if not foreign and not fighter_animation and not physical_role:creator_mods.Author.stop_idle(runtime,id)
 				a["custom_idle_owned"]=false
 		# Idle supplies a low-priority native muscle target, not a kinematic pose.
 		# Skip foreign animation owners; the native hazard controller can preempt

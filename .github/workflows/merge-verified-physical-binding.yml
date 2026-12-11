@@ -1,0 +1,41 @@
+name: Integrate verified physical binding without rebuilding
+on:
+  push:
+    branches: [cumulative-physical-cortex]
+    paths: ['.github/workflows/merge-verified-physical-binding.yml']
+permissions:
+  contents: write
+jobs:
+  integrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Restore verified native libraries, preserve unrelated files
+        run: |
+          set -euo pipefail
+          base=https://raw.githubusercontent.com/lucsss86/Open-Delirium-PlusPlus/8b590ae80f39882e1415f5b0bf474856704d8d3d/verified-physical-binding
+          curl --retry 3 -fsSL "$base/bin/libdelirium_room.so" -o "bin/libdelirium_room.so"
+          curl --retry 3 -fsSL "$base/bin/libdelirium_studio.so" -o "bin/libdelirium_studio.so"
+          curl --retry 3 -fsSL "$base/bin/linux/libdelirium_room.so" -o "bin/linux/libdelirium_room.so"
+          curl --retry 3 -fsSL "$base/bin/linux/libdelirium_studio.so" -o "bin/linux/libdelirium_studio.so"
+          curl --retry 3 -fsSL "$base/bin/windows/delirium_physics.dll" -o "bin/windows/delirium_physics.dll"
+          curl --retry 3 -fsSL "$base/bin/windows/delirium_studio.dll" -o "bin/windows/delirium_studio.dll"
+          sha256sum -c <<'HASHES'
+          32546ac9010f3e1df211f7db3748271af6bbeadfaf4c1ade92703dfbda3e3789  bin/libdelirium_room.so
+          533eb537973d7b61947c57ec3d7fc22dadbbc391fdf33cc363196e474943f546  bin/libdelirium_studio.so
+          7e3423a6c6c8e767afbd7fd683437fb76b207c5d7763f99efbe00672afe03109  bin/linux/libdelirium_room.so
+          89dd773969a911d4b494fa5637933886476ce23cd6682519aef4fabd1b147a8a  bin/linux/libdelirium_studio.so
+          1b89b229be05226347f0240c556a96efe3e8c43b47a3fbb364afa92f1cff1b44  bin/windows/delirium_physics.dll
+          46ebf04bedd98183814d2167441b2be69127a3201692d2417bfea68192ab8e33  bin/windows/delirium_studio.dll
+          HASHES
+          python3 tools/check_native_abi.py
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f bin/libdelirium_room.so bin/libdelirium_studio.so bin/linux/libdelirium_room.so bin/linux/libdelirium_studio.so bin/windows/delirium_physics.dll bin/windows/delirium_studio.dll
+          git rm .github/workflows/merge-verified-physical-binding.yml
+          git commit -m 'Restore verified Physical Binding libraries alongside all Cortex updates'
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "bb0a876497c26ffd8eeb413796f0607eaa465eba"
+          git push origin HEAD:main HEAD:cumulative-physical-cortex
