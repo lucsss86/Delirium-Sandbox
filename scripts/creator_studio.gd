@@ -1,6 +1,27 @@
 extends Control
 ## Separate viewport: no gameplay camera/input or editor state is mutated.
 const Mods=preload("res://scripts/creator_mods.gd")
+const Author=preload("res://scripts/creator_authoring.gd")
+var mesh_selection:Dictionary={}
+var mesh_surface:int=0
+var brush_radius:float=24.0
+var last_brush_ms:int=-100
+var brush_enabled:bool=true
+var brush_erase:bool=false
+var brush_through:bool=false
+var assignment_strength:float=1.0
+var pose_twists:Array=[]
+var pose_rotation_override:Array=[]
+var ghost_reference:Node3D
+var ghost_fitted:Node3D
+var ghost_alpha:float=0.28
+var show_reference:bool=false
+var show_fitted:bool=false
+var show_joints:bool=true
+var show_bones:bool=true
+var test_idle_bind:Dictionary={}
+var test_idle_time:float=0.0
+var test_idle_owned:bool=false
 var host
 var mods
 var kind:String="character"
@@ -56,8 +77,9 @@ func open(studio,registry,type:String)->void:
 	var bar:=HBoxContainer.new();layout.add_child(bar)
 	var title:=Label.new();title.text="PHORIA / "+("CHARACTER STUDIO" if kind=="character" else "OBJECT STUDIO");title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;bar.add_child(title)
 	_button(bar,"Import GLB",_choose_model);_button(bar,"Import Mod",_choose_mod);_button(bar,"Close",close)
-	var tabs:=HBoxContainer.new();layout.add_child(tabs)
-	for tab in (["Rig","Pose","Auto Rig","Simulate","Export Mod"] if kind=="character" else ["Collision","Properties","Simulate","Export Mod"]):_button(tabs,tab,_set_mode.bind(tab))
+	var tab_scroll:=ScrollContainer.new();tab_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;layout.add_child(tab_scroll)
+	var tabs:=HBoxContainer.new();tab_scroll.add_child(tabs)
+	for tab in (["Rig","Mesh Rig","Pose","Idle","Auto Rig","Simulate","Export Mod"] if kind=="character" else ["Collision","Properties","Simulate","Export Mod"]):_button(tabs,tab,_set_mode.bind(tab))
 	var body:=HBoxContainer.new();body.size_flags_vertical=Control.SIZE_EXPAND_FILL;layout.add_child(body)
 	var left:=VBoxContainer.new();left.custom_minimum_size.x=126;body.add_child(left)
 	var lbl:=Label.new();lbl.text="HIERARCHY" if kind=="character" else "COLLIDERS";left.add_child(lbl)
@@ -78,6 +100,7 @@ func open(studio,registry,type:String)->void:
 		var x:float=i*0.25;grid.surface_add_vertex(Vector3(x,0,-5));grid.surface_add_vertex(Vector3(x,0,5));grid.surface_add_vertex(Vector3(-5,0,x));grid.surface_add_vertex(Vector3(5,0,x))
 	grid.surface_end();grid_node=MeshInstance3D.new();grid_node.mesh=grid;stage.add_child(grid_node)
 	model=MeshInstance3D.new();stage.add_child(model)
+	ghost_reference=Node3D.new();stage.add_child(ghost_reference);ghost_fitted=Node3D.new();stage.add_child(ghost_fitted)
 	overlay=Control.new();frame.add_child(overlay);overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);overlay.mouse_filter=Control.MOUSE_FILTER_STOP;overlay.draw.connect(_draw_overlay);overlay.gui_input.connect(_viewport_input);overlay.resized.connect(overlay.queue_redraw)
 	var scroll:=ScrollContainer.new();scroll.custom_minimum_size.x=185;scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;body.add_child(scroll)
 	details=VBoxContainer.new();details.size_flags_horizontal=Control.SIZE_EXPAND_FILL;scroll.add_child(details)
@@ -111,17 +134,21 @@ func _file_selected(path:String)->void:
 func load_bytes(buf:PackedByteArray,display_name:String)->bool:
 	_stop_test();var imported:Dictionary=mods.load_model(buf,kind)
 	if imported.is_empty():_text(mods.error);return false
-	data=imported;bytes=buf;history.clear();pose_points.clear();selected=0
+	data=imported;bytes=buf;history.clear();pose_points.clear();pose_twists.clear();mesh_selection.clear();mesh_surface=0;selected=0
+	_clear_ghost(ghost_fitted);show_fitted=false;_reference_ghost()
 	draft={"id":"mod_"+str(Time.get_ticks_usec())+"_"+str(randi()),"version":1,"type":kind,"name":display_name.substr(0,60)}
 	var bounds:AABB=data.bounds
 	if kind=="character":draft.bones=Mods.default_bones(bounds,data.hints);draft.weight=77.0;focus=Vector3.UP*0.85;distance=3.5
 	else:
 		draft.boxes=[{"center":Mods.arr(bounds.get_center()),"size":Mods.arr(bounds.size.max(Vector3.ONE*0.02))}];draft.mass=12.0;draft.friction=0.8;draft.bounce=0.1;focus=bounds.get_center();distance=maxf(2.0,bounds.size.length()*2.5)
 	grid_node.position.y=bounds.position.y if kind=="object" else 0.0
-	model.mesh=mods.make_mesh(data);mode="Rig" if kind=="character" else "Collision";_refresh();_camera();_text("Model imported. Edit the handles, then save or export the mod.");return true
+	model.mesh=mods.make_mesh(data);mode="Rig" if kind=="character" else "Collision";_update_visibility();_refresh();_camera();_text("Model imported. Edit the handles, then save or export the mod.");return true
 func _set_mode(tab:String)->void:
 	_stop_test();mode=tab
-	if kind=="character" and not draft.is_empty() and mode=="Pose":_build_pose()
+	if kind=="character" and not draft.is_empty() and mode in ["Pose","Idle"]:
+		_build_pose()
+		if mode=="Idle" and draft.get("idle",{}).has("a"):_load_idle("a")
+	_update_visibility()
 	_refresh();overlay.queue_redraw()
 func _refresh()->void:
 	list.clear()
@@ -136,13 +163,17 @@ func _refresh()->void:
 	selected=clampi(selected,0,list.item_count-1);list.select(selected)
 	if mode=="Export Mod":
 		_button(details,"Save to catalog",_save);_button(details,"Export .phoriamod",_choose_export);_button(details,"Import .phoriamod",_choose_mod)
+	elif mode=="Mesh Rig" and kind=="character":
+		_mesh_tools()
+	elif mode=="Idle" and kind=="character":
+		_idle_tools()
 	elif mode=="Auto Rig":
 		_button(details,"Detect / fit skeleton",_auto_rig);_number("Body mass (kg)",float(draft.get("weight",77)),30,300,_property.bind("weight"));_button(details,"Preview skin weights",_set_mode.bind("Pose"));_note("Uses named bones when available, otherwise a biped geometry heuristic. Review all 21 handles before saving.")
 	elif mode=="Simulate":
 		_button(details,"Start simulation",_start_test);_button(details,"Push / impulse",_push_test);_button(details,"Reset test",_stop_test);_note("Native Euphoria test for characters; isolated Godot physics for objects.")
 	elif kind=="character":
 		var check:=CheckBox.new();check.text="Mirror X";check.button_pressed=mirror;check.toggled.connect(func(on):mirror=on);details.add_child(check)
-		var p:Vector3=Mods.v((pose_points if mode=="Pose" else draft.bones)[selected])
+		var p:Vector3=Mods.v((pose_points if _posing() else draft.bones)[selected])
 		for i in range(3):_number(["X","Y","Z"][i],p[i],-8,8,_set_axis.bind(i))
 		_button(details,"Undo",_undo);_button(details,"Reset pose" if mode=="Pose" else "Auto fit",_reset_pose if mode=="Pose" else _auto_rig)
 		_note("Drag a joint in any view. Pose mode moves its descendants and previews skinning.")
@@ -153,6 +184,7 @@ func _refresh()->void:
 		for i in range(3):_number("Size "+["X","Y","Z"][i],Mods.v(draft.boxes[selected].size)[i],0.02,16,_box_size.bind(i))
 		_button(details,"+ Collision box",_add_box);_button(details,"Remove box",_remove_box);_button(details,"Fit bounding box",_fit_box);_button(details,"Auto compound (4 boxes)",_auto_compound);_button(details,"Undo",_undo)
 		_note("Drag a center or corner. Compound boxes match the native Euphoria obstacle bridge.")
+	if kind=="character":_visibility_tools()
 	_button(details,"Save to catalog",_save)
 	overlay.queue_redraw()
 func _note(message:String)->void:
@@ -162,17 +194,19 @@ func _number(title:String,value:float,minv:float,maxv:float,call:Callable)->void
 	var s:=SpinBox.new();s.min_value=minv;s.max_value=maxv;s.step=0.01;s.value=value;s.value_changed.connect(call);details.add_child(s)
 func _select(i:int)->void:selected=i;_refresh()
 func _record()->void:
-	history.append({"draft":draft.duplicate(true),"pose":pose_points.duplicate(true)});if history.size()>24:history.pop_front()
+	history.append({"draft":draft.duplicate(true),"pose":pose_points.duplicate(true),"twists":pose_twists.duplicate(),"rotations":pose_rotation_override.duplicate(true)});if history.size()>24:history.pop_front()
 func _undo()->void:
 	if history.is_empty():return
-	var h:Dictionary=history.pop_back();draft=h.draft;pose_points=h.pose;_update_pose();_refresh()
-func _property(value:float,key:String)->void:draft[key]=value
+	var h:Dictionary=history.pop_back();draft=h.draft;pose_points=h.pose;pose_twists=h.get("twists",[]);pose_rotation_override=h.get("rotations",[]);_clear_ghost(ghost_fitted);_update_pose();_refresh()
+func _property(value:float,key:String)->void:
+	draft[key]=value
+	if kind=="character" and key=="weight":_clear_ghost(ghost_fitted)
 func _set_axis(value:float,axis:int)->void:
 	_record();var p:=_point(selected);p[axis]=value;_move_point(selected,p);overlay.queue_redraw()
 func _box_size(value:float,axis:int)->void:
 	_record();var s:=Mods.v(draft.boxes[selected].size);s[axis]=value;draft.boxes[selected].size=Mods.arr(s);overlay.queue_redraw()
 func _auto_rig()->void:
-	_record();draft.bones=Mods.default_bones(data.bounds,data.hints);pose_points.clear();_refresh();_text("Auto rig estimated. Correct joints manually for unusual proportions.")
+	_record();draft.bones=Mods.default_bones(data.bounds,data.hints);pose_points.clear();_clear_ghost(ghost_fitted);_refresh();_text("Auto rig estimated. Correct joints manually for unusual proportions.")
 func _fit_box()->void:
 	_record();var b:AABB=data.bounds;draft.boxes=[{"center":Mods.arr(b.get_center()),"size":Mods.arr(b.size.max(Vector3.ONE*0.02))}];selected=0;_refresh()
 func _auto_compound()->void:
@@ -205,19 +239,21 @@ func _add_box()->void:
 func _remove_box()->void:
 	if draft.boxes.size()<=1:return
 	_record();draft.boxes.remove_at(selected);selected=mini(selected,draft.boxes.size()-1);_refresh()
-func _point(i:int)->Vector3:return Mods.v((pose_points if mode=="Pose" else draft.bones)[i]) if kind=="character" else Mods.v(draft.boxes[i].center)
+func _point(i:int)->Vector3:return Mods.v((pose_points if _posing() else draft.bones)[i]) if kind=="character" else Mods.v(draft.boxes[i].center)
 func _move_point(i:int,p:Vector3)->void:
 	if kind=="object":draft.boxes[i].center=Mods.arr(p);return
-	var points:Array=pose_points if mode=="Pose" else draft.bones
-	if mode=="Pose" and i in [3,6,16,20]:
+	if _posing():pose_rotation_override.clear()
+	var points:Array=pose_points if _posing() else draft.bones
+	if _posing() and i in [3,6,16,20]:
 		_pose_ik(i,p);_update_pose();return
 	var delta:Vector3=p-Mods.v(points[i]);points[i]=Mods.arr(p)
-	if mode=="Pose":
+	if _posing():
 		for j in range(i+1,21):
 			var parent:int=Mods.PARENTS[j]
 			while parent>=0 and parent!=i:parent=Mods.PARENTS[parent]
 			if parent==i:points[j]=Mods.arr(Mods.v(points[j])+delta)
 	elif mirror and Mods.MIRROR[i]!=i:points[Mods.MIRROR[i]]=Mods.arr(Vector3(-p.x,p.y,p.z))
+	if not _posing():_clear_ghost(ghost_fitted)
 	_update_pose()
 func _pose_ik(end:int,target:Vector3)->void:
 	# Analytic two-bone preview IK. Preserve the two segment lengths and previous bend plane.
@@ -236,16 +272,17 @@ func _pose_ik(end:int,target:Vector3)->void:
 	pose_points[end]=Mods.arr(a+axis*length)
 func _build_pose()->void:
 	if is_instance_valid(pose_skeleton):pose_skeleton.queue_free()
-	pose_points=draft.bones.duplicate(true);pose_skeleton=Skeleton3D.new();stage.add_child(pose_skeleton)
+	pose_points=draft.bones.duplicate(true);pose_rotation_override.clear();pose_twists=[];pose_twists.resize(21);pose_twists.fill(0.0);pose_skeleton=Skeleton3D.new();stage.add_child(pose_skeleton)
 	var skin:=Skin.new()
 	for i in range(21):
 		pose_skeleton.add_bone(Mods.NAMES[i]);pose_skeleton.set_bone_rest(i,Transform3D(Basis.IDENTITY,Mods.v(draft.bones[i])));skin.add_bind(i,Transform3D(Basis.IDENTITY,-Mods.v(draft.bones[i])))
-	model.mesh=mods.make_mesh(data,draft.bones);model.skin=skin;model.skeleton=model.get_path_to(pose_skeleton);_update_pose()
+	model.mesh=mods.make_mesh(data,draft.bones,draft);model.skin=skin;model.skeleton=model.get_path_to(pose_skeleton);_update_pose()
 func _update_pose()->void:
-	if mode!="Pose" or not is_instance_valid(pose_skeleton):return
+	if not _posing() or not is_instance_valid(pose_skeleton):return
+	var rotations:Array=_pose_rotations()
 	for i in range(21):
-		pose_skeleton.set_bone_pose_position(i,Mods.v(pose_points[i]));pose_skeleton.set_bone_pose_rotation(i,Quaternion(Mods.direction(draft.bones,i),Mods.direction(pose_points,i)))
-func _reset_pose()->void:pose_points=draft.bones.duplicate(true);_update_pose();_refresh()
+		pose_skeleton.set_bone_pose_position(i,Mods.v(pose_points[i]));pose_skeleton.set_bone_pose_rotation(i,Author.quat(rotations[i]))
+func _reset_pose()->void:pose_points=draft.bones.duplicate(true);pose_rotation_override.clear();pose_twists.fill(0.0);_update_pose();_refresh()
 func _clear_pose()->void:
 	if is_instance_valid(pose_skeleton):pose_skeleton.queue_free();pose_skeleton=null
 	model.skin=null;model.skeleton=NodePath("")
@@ -270,10 +307,11 @@ func _corners(b:Dictionary)->Array[Vector3]:
 func _draw_overlay()->void:
 	if draft.is_empty() or mode=="Simulate":return
 	if kind=="character":
+		if mode=="Mesh Rig":_draw_mesh_selection()
 		for i in range(21):
 			var p:Vector3=_point(i);var s:=_project(p)
-			if i>0:overlay.draw_line(_project(_point(Mods.PARENTS[i])),s,Color("dab767"),2,true)
-			overlay.draw_circle(s,7 if i==selected else 4,Color("71d6ff") if i==selected else Color("f3cf80"))
+			if i>0 and show_bones:overlay.draw_line(_project(_point(Mods.PARENTS[i])),s,Color("dab767"),2,true)
+			if show_joints:overlay.draw_circle(s,7 if i==selected else 4,Color("71d6ff") if i==selected else Color("f3cf80"))
 	else:
 		for j in range(draft.boxes.size()):
 			var cs:=_corners(draft.boxes[j]);var color:=Color("6ee7b1") if j==selected else Color("719eaa")
@@ -284,6 +322,9 @@ func _draw_overlay()->void:
 			overlay.draw_circle(_project(_point(j)),6,color)
 func _hit(pos:Vector2)->String:
 	if draft.is_empty() or mode=="Simulate" or mode=="Export Mod":return "orbit"
+	if mode=="Mesh Rig":
+		if brush_enabled:_brush(pos);return "brush"
+		return "orbit"
 	if kind=="object" and mode=="Collision":
 		var cs:=_corners(draft.boxes[selected])
 		for i in range(8):
@@ -302,6 +343,8 @@ func _drag(pos:Vector2,old:Vector2)->void:
 	var delta:Vector2=pos-old
 	if drag_kind=="orbit":yaw-=delta.x*0.009;pitch=clampf(pitch+delta.y*0.009,-1.55,1.55);_camera()
 	elif drag_kind=="pan":focus-=_world_delta(pos,old,focus);_camera()
+	elif drag_kind=="brush":
+		if Time.get_ticks_msec()-last_brush_ms>=25:_brush(pos)
 	elif drag_kind=="joint":var p:=_point(selected);_move_point(selected,p+_world_delta(pos,old,p));overlay.queue_redraw()
 	elif drag_kind.begins_with("corner:"):
 		var index:int=int(drag_kind.get_slice(":",1));var cs:=_corners(draft.boxes[selected]);var a:Vector3=cs[index^7];var b:Vector3=cs[index]+_world_delta(pos,old,cs[index]);draft.boxes[selected]={"center":Mods.arr((a+b)*0.5),"size":Mods.arr((a-b).abs().max(Vector3.ONE*0.02))};overlay.queue_redraw()
@@ -329,10 +372,11 @@ func _viewport_input(e:InputEvent)->void:
 	overlay.accept_event()
 func _save()->bool:
 	if draft.is_empty():return false
+	if kind=="character" and not Author.weights_match(draft,data):_text("Mesh assignments do not match model");return false
 	if not mods.save_mod(draft,bytes):_text(mods.error);return false
 	_text("Saved to the "+("Models" if kind=="character" else "Objects")+" catalog.");return true
 func _start_test()->void:
-	_stop_test()
+	_stop_test();_update_visibility()
 	if kind=="object":
 		grid_node.position.y=0.0
 		var floor_body:=StaticBody3D.new();floor_body.name="TestFloor";stage.add_child(floor_body);var c:=CollisionShape3D.new();var shape:=BoxShape3D.new();shape.size=Vector3(12,.1,12);c.shape=shape;c.position.y=-.05;floor_body.add_child(c)
@@ -355,6 +399,7 @@ func _start_test()->void:
 	var warnings:String=test_runtime.rig_validate(joints)
 	test_id=test_runtime.spawn_fitted(Vector3.ZERO,joints,float(draft.get("weight",77)))
 	if test_id<0:_text("Native fit failed: "+str(test_runtime.last_error()));test_runtime=null;return
+	test_idle_bind=Author.bind_idle(test_runtime,test_id,draft.bones);test_idle_time=0.0
 	_build_pose()
 	if not Mods.apply_native_pose(test_runtime,test_id,pose_skeleton,draft.bones):_text("Native retarget failed");_stop_test();return
 	_text("Native fitted Euphoria rig running." if warnings.is_empty() else "Native rig warnings: "+warnings)
@@ -367,12 +412,213 @@ func _stop_test()->void:
 	if test_runtime!=null:
 		if test_id>=0:test_runtime.remove(test_id)
 		test_runtime=null;test_id=-1
+	test_idle_bind={};test_idle_owned=false;test_idle_time=0.0
 	if is_instance_valid(model):model.show();_clear_pose()
 	if is_instance_valid(grid_node) and not data.is_empty():grid_node.position.y=data.bounds.position.y if kind=="object" else 0.0
 func _physics_process(_dt:float)->void:
 	if test_runtime==null or test_id<0 or not is_instance_valid(pose_skeleton):return
+	test_idle_time+=_dt
+	var idle:Dictionary=draft.get("idle",{})
+	if not idle.is_empty():
+		if test_runtime.is_balancing(test_id) and not test_runtime.is_fallen(test_id) and test_runtime.velocity(test_id).length()<0.35 and (test_runtime.contact(test_id,3) or test_runtime.contact(test_id,6)):
+			test_idle_owned=Author.follow_idle(test_runtime,test_id,draft.bones,idle,test_idle_bind,test_idle_time)
+		elif test_idle_owned:
+			test_runtime.stable_pose(test_id,PackedFloat32Array(),0.0,0.0,0.0);test_idle_owned=false
 	test_runtime.step();Mods.apply_native_pose(test_runtime,test_id,pose_skeleton,draft.bones)
 func close()->void:
 	_stop_test();host.running=saved_running;host.creator_studio=null;Input.mouse_mode=saved_mouse
 	if host.catalog!=null:host.catalog._category("Models" if kind=="character" else "Objects")
 	queue_free()
+
+func _posing()->bool:return mode in ["Pose","Idle"]
+func _toggle(label:String,enabled:bool,callback:Callable)->void:
+	var check:=CheckBox.new();check.text=label;check.button_pressed=enabled;check.toggled.connect(callback);details.add_child(check)
+func _mesh_tools()->void:
+	var choice:=OptionButton.new();choice.custom_minimum_size.x=140
+	for i in range(data.surfaces.size()):choice.add_item(str(i+1)+". "+str(data.surfaces[i].get("name","Mesh")))
+	choice.clip_text=true;choice.select(mesh_surface);choice.item_selected.connect(func(i):mesh_surface=i;_refresh());details.add_child(choice)
+	_toggle("Brush selection",brush_enabled,func(on):brush_enabled=on)
+	_toggle("Erase selection",brush_erase,func(on):brush_erase=on)
+	_toggle("Select through",brush_through,func(on):brush_through=on)
+	_toggle("Mirror assignment X",mirror,func(on):mirror=on)
+	_number("Brush radius (px)",brush_radius,5,100,func(x):brush_radius=x)
+	_number("Bone influence",assignment_strength,0.05,1.0,func(x):assignment_strength=x)
+	_button(details,"Select entire mesh piece",_select_surface)
+	_button(details,"Grow connected piece",_select_connected)
+	_button(details,"Clear selection",_clear_selection)
+	_button(details,"Assign to "+Mods.NAMES[selected],_assign_selection.bind(false))
+	_button(details,"Restore auto weights",_assign_selection.bind(true))
+	_button(details,"Undo",_undo)
+	_button(details,"Preview deformation",_set_mode.bind("Pose"))
+	_note("Blue = selected vertices. Gold = assigned to this bone. Select a bone in the hierarchy, then paint or select a mesh piece. Influence 1 makes it rigid; lower values blend with auto weights. Right drag / disable brush to orbit.")
+func _selection_for(surface_index:int)->PackedByteArray:
+	var count:int=data.surfaces[surface_index].a[Mesh.ARRAY_VERTEX].size()
+	if not mesh_selection.has(surface_index):
+		var flags:=PackedByteArray();flags.resize(count);mesh_selection[surface_index]=flags
+	return mesh_selection[surface_index]
+func _brush(at:Vector2)->void:
+	last_brush_ms=Time.get_ticks_msec()
+	var pts:PackedVector3Array=data.surfaces[mesh_surface].a[Mesh.ARRAY_VERTEX]
+	var flags:=_selection_for(mesh_surface);var closest:float=INF
+	var hits:=PackedInt32Array();var depths:=PackedFloat32Array()
+	for i in range(pts.size()):
+		if camera.is_position_behind(pts[i]) or _project(pts[i]).distance_squared_to(at)>brush_radius*brush_radius:continue
+		var depth:float=(pts[i]-camera.position).dot(-camera.global_basis.z)
+		hits.append(i);depths.append(depth);closest=minf(closest,depth)
+	for i in range(hits.size()):
+		if brush_through or depths[i]<=closest+0.055:flags[hits[i]]=0 if brush_erase else 1
+	mesh_selection[mesh_surface]=flags;overlay.queue_redraw()
+func _select_surface()->void:
+	var flags:=_selection_for(mesh_surface);flags.fill(1);mesh_selection[mesh_surface]=flags;overlay.queue_redraw()
+func _clear_selection()->void:mesh_selection.clear();overlay.queue_redraw()
+func _select_connected()->void:
+	var a:Array=data.surfaces[mesh_surface].a;var flags:=_selection_for(mesh_surface)
+	var indices:PackedInt32Array=a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX]!=null else PackedInt32Array()
+	if indices.is_empty():_text("Unindexed mesh: use surface or brush selection");return
+	# Union-find connects vertices via triangle edges; disconnected UV seams remain separate.
+	var parent:=PackedInt32Array();parent.resize(flags.size())
+	for i in range(parent.size()):parent[i]=i
+	for i in range(0,indices.size()-2,3):
+		var root:int=_union_root(parent,indices[i])
+		for k in [1,2]:parent[_union_root(parent,indices[i+k])]=root
+	var roots:Dictionary={}
+	for i in range(flags.size()):
+		if flags[i]:roots[_union_root(parent,i)]=true
+	if roots.is_empty():_text("Select at least one vertex first");return
+	for i in range(flags.size()):
+		if roots.has(_union_root(parent,i)):flags[i]=1
+	mesh_selection[mesh_surface]=flags;overlay.queue_redraw()
+func _union_root(parent:PackedInt32Array,i:int)->int:
+	while parent[i]!=i:
+		parent[i]=parent[parent[i]];i=parent[i]
+	return i
+func _assign_selection(clear:bool)->void:
+	if mesh_selection.is_empty():_text("Select vertices first");return
+	_record();var maps:Dictionary=draft.get("mesh_weights",{}).duplicate();var count:int=0
+	var reflected:Array[Vector3]=[]
+	for s in mesh_selection:
+		var pts:PackedVector3Array=data.surfaces[s].a[Mesh.ARRAY_VERTEX];var flags:PackedByteArray=mesh_selection[s];var raw:=Author.raw_weights(draft,s,pts.size())
+		for i in range(pts.size()):
+			if not flags[i]:continue
+			raw[i*2]=255 if clear else selected;raw[i*2+1]=255 if clear else roundi(assignment_strength*255.0);count+=1
+			if mirror:reflected.append(Vector3(-pts[i].x,pts[i].y,pts[i].z))
+		maps[str(s)]=Marshalls.raw_to_base64(raw)
+	if mirror and not reflected.is_empty():
+		var cells:Dictionary={}
+		for at in reflected:cells[Vector3i((at/0.015).round())]=true
+		for s in range(data.surfaces.size()):
+			var pts:PackedVector3Array=data.surfaces[s].a[Mesh.ARRAY_VERTEX];var raw:=Author.raw_weights({"mesh_weights":maps},s,pts.size());var changed:=false
+			for i in range(pts.size()):
+				if cells.has(Vector3i((pts[i]/0.015).round())):
+					raw[i*2]=255 if clear else Mods.MIRROR[selected];raw[i*2+1]=255 if clear else roundi(assignment_strength*255.0);changed=true
+			if changed:maps[str(s)]=Marshalls.raw_to_base64(raw)
+	draft.mesh_weights=maps;_text("%d vertices %s"%[count,"restored to auto weights" if clear else "assigned to "+Mods.NAMES[selected]]);overlay.queue_redraw()
+func _draw_mesh_selection()->void:
+	if mesh_surface>=data.surfaces.size():return
+	var pts:PackedVector3Array=data.surfaces[mesh_surface].a[Mesh.ARRAY_VERTEX];var flags:=_selection_for(mesh_surface);var raw:=Author.raw_weights(draft,mesh_surface,pts.size())
+	var stride:int=maxi(1,ceili(float(pts.size())/2500.0))
+	for i in range(0,pts.size(),stride):
+		if camera.is_position_behind(pts[i]):continue
+		var color:=Color(0.55,0.68,0.8,0.32)
+		if raw[i*2]==selected:color=Color("f3cf80")
+		if flags[i]:color=Color("6cd5ff")
+		overlay.draw_circle(_project(pts[i]),2.0 if flags[i] or raw[i*2]==selected else 1.0,color)
+func _idle_tools()->void:
+	var p:Vector3=Mods.v(pose_points[selected])
+	for i in range(3):_number(["X","Y","Z"][i],p[i],-8,8,_set_axis.bind(i))
+	_number("Bone twist (degrees)",rad_to_deg(float(pose_twists[selected])),-180,180,_set_twist)
+	_button(details,"Save idle pose A",_save_idle.bind("a"));_button(details,"Save loop pose B",_save_idle.bind("b"))
+	_button(details,"Load pose A",_load_idle.bind("a"));_button(details,"Load pose B",_load_idle.bind("b"))
+	_button(details,"Remove loop pose B",_remove_idle_b);_button(details,"Remove custom idle",_remove_idle)
+	var idle:Dictionary=draft.get("idle",{})
+	_number("Upper muscle follow",float(idle.get("strength",0.65)),0,1,_idle_property.bind("strength"))
+	_number("Leg follow (max .25)",float(idle.get("legs",0)),0,0.25,_idle_property.bind("legs"))
+	_number("Loop seconds",float(idle.get("duration",3.0)),0.25,20,_idle_property.bind("duration"))
+	_button(details,"Reset pose",_reset_pose);_button(details,"Undo",_undo);_button(details,"Test idle in Euphoria",_test_idle)
+	_note("Pose A is the default. Optional B loops back to A. Idle is a native muscle target: balance and reactions retain priority. Lower-body strength defaults to zero.")
+func _pose_rotations()->Array:
+	return pose_rotation_override.duplicate(true) if pose_rotation_override.size()==21 else Author.authored_rotations(draft.bones,pose_points,pose_twists)
+func _set_twist(value:float)->void:
+	_record();pose_rotation_override.clear();pose_twists[selected]=deg_to_rad(value);_update_pose()
+func _ensure_idle()->Dictionary:
+	if not draft.has("idle") or draft.idle.is_empty():draft.idle={"a":_pose_rotations(),"strength":0.65,"legs":0.0,"duration":3.0}
+	return draft.idle
+func _idle_property(value:float,key:String)->void:_ensure_idle()[key]=value
+func _save_idle(key:String)->void:
+	_record();_ensure_idle()[key]=_pose_rotations();_text("Saved idle pose "+key.to_upper())
+func _load_idle(key:String)->void:
+	if not draft.get("idle",{}).has(key):_text("No saved pose "+key.to_upper());return
+	pose_rotation_override=draft.idle[key].duplicate(true)
+	var q:Array[Quaternion]=[]
+	for x in draft.idle[key]:q.append(Author.quat(x))
+	var points:=Author.positions(draft.bones,q,Mods.v(draft.bones[0]));pose_points=[]
+	for i in range(21):pose_points.append(Mods.arr(points[i]))
+	# Reconstruct twist around the desired bone axis so further editing keeps it.
+	for i in range(21):
+		var swing:=Quaternion(Mods.direction(draft.bones,i),Mods.direction(pose_points,i));var residual:Quaternion=q[i]*swing.inverse();var axis:Vector3=Mods.direction(pose_points,i)
+		pose_twists[i]=wrapf(2.0*atan2(Vector3(residual.x,residual.y,residual.z).dot(axis),residual.w),-PI,PI)
+	_update_pose();_refresh();overlay.queue_redraw()
+func _remove_idle_b()->void:
+	_record();if draft.has("idle"):draft.idle.erase("b")
+	_text("Idle loop removed")
+func _remove_idle()->void:
+	_record();draft.erase("idle");_text("Custom idle removed")
+func _test_idle()->void:_set_mode("Simulate");_start_test()
+func _visibility_tools()->void:
+	_toggle("Show model",show_mesh,func(on):show_mesh=on;_update_visibility())
+	_toggle("Show bones",show_bones,func(on):show_bones=on;overlay.queue_redraw())
+	_toggle("Show joints",show_joints,func(on):show_joints=on;overlay.queue_redraw())
+	_toggle("Homer ghost volumes",show_reference,func(on):show_reference=on;_update_visibility())
+	_toggle("Fitted ghost volumes",show_fitted,func(on):show_fitted=on;_update_visibility())
+	_number("Ghost opacity",ghost_alpha,0.05,0.9,_set_ghost_alpha)
+	_button(details,"Refresh fitted volumes",_fit_ghost)
+	_note("Blue: original Homer. Green: fitted SDK body. Refresh fitted preview after changing joints. Fitted boxes use the same radius-based dimensions as the gameplay visualizer.")
+func _update_visibility()->void:
+	if is_instance_valid(model):model.visible=show_mesh
+	if is_instance_valid(ghost_reference):ghost_reference.visible=show_reference and mode!="Simulate"
+	if is_instance_valid(ghost_fitted):ghost_fitted.visible=show_fitted and mode!="Simulate"
+func _clear_ghost(root:Node3D)->void:
+	if not is_instance_valid(root):return
+	for n in root.get_children():root.remove_child(n);n.queue_free()
+func _ghost_part(root:Node3D,p:Dictionary,at:Vector3,q:Quaternion,radius:float,half:float,color:Color)->void:
+	var m:=MeshInstance3D.new()
+	if p.get("boxed")!=null:
+		var box:=BoxMesh.new();box.size=Mods.v(p.boxed)*2.0*radius/maxf(float(p.radius),0.001);m.mesh=box
+	else:
+		var cap:=CapsuleMesh.new();cap.radius=maxf(0.001,radius);cap.height=2.0*(maxf(half,0.0)+cap.radius);cap.radial_segments=10;cap.rings=5;m.mesh=cap
+	var mat:=StandardMaterial3D.new();mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;mat.albedo_color=Color(color,ghost_alpha);m.material_override=mat;m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(m);m.position=at;m.quaternion=q
+func _ghost_joint(root:Node3D,at:Vector3,color:Color)->void:
+	var m:=MeshInstance3D.new();var sphere:=SphereMesh.new();sphere.radius=0.018;sphere.height=0.036;sphere.radial_segments=8;sphere.rings=4;m.mesh=sphere
+	var mat:=StandardMaterial3D.new();mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;mat.albedo_color=Color(color,ghost_alpha);m.material_override=mat;m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(m);m.position=at
+func _reference_ghost()->void:
+	_clear_ghost(ghost_reference)
+	if kind!="character":return
+	var d:Variant=JSON.parse_string(FileAccess.get_file_as_string("res://assets/homer-original.json"))
+	if not d is Dictionary:return
+	for p in d.build:
+		var at:Vector3=Mods.ZUP*Mods.v(p.frame.pos);var q:Quaternion=(Mods.ZUP*Author.quat(p.frame.rot)).normalized()
+		_ghost_part(ghost_reference,p,at,q,float(p.radius),float(p.half),Color("6abaff"))
+		if p.get("parent")!=null:_ghost_joint(ghost_reference,at+q*Mods.v(p.anchor),Color("9be1ff"))
+	_update_visibility()
+func _fit_ghost()->void:
+	if mode=="Simulate":_text("Stop simulation and open Rig to refresh volumes");return
+	if not ClassDB.class_exists("DeliriumRuntime"):return
+	var rt=ClassDB.instantiate("DeliriumRuntime")
+	var path:String={"stock":"res://assets/homer-original.json","mixed":"res://assets/homer-gtaiv.json"}.get(host.character_profile,"res://assets/homer-gta1040.json")
+	var profile:=FileAccess.get_file_as_string(path)
+	var numbers:String=FileAccess.get_file_as_string("res://assets/gtaiv/number_profiles/"+host.number_profile+".txt") if host.number_profile!="stock" else ""
+	if not rt.initialize_assets(profile,"","",numbers):_text("Fitted ghost runtime unavailable");return
+	var id:int=rt.spawn_fitted(Vector3.ZERO,Mods.native_joints(draft),float(draft.get("weight",77)))
+	if id<0:_text("Fitted ghost unavailable: "+str(rt.last_error()));return
+	var dims:PackedFloat32Array=rt.body_dimensions(id);var frames:PackedFloat32Array=rt.part_frames(id)
+	var d:Variant=JSON.parse_string(profile);_clear_ghost(ghost_fitted)
+	if dims.size()==63 and frames.size()==147:
+		for i in range(21):_ghost_part(ghost_fitted,d.build[i],Author.physical_pos(frames,i),Author.physical_rot(frames,i),dims[i*3+1],dims[i*3+2],Color("6ee7aa"))
+	rt.remove(id);show_fitted=true;_update_visibility();_refresh();_text("Fitted native body volumes refreshed")
+func _set_ghost_alpha(value:float)->void:
+	ghost_alpha=value
+	for root in [ghost_reference,ghost_fitted]:
+		for m in root.get_children():
+			var c:Color=m.material_override.albedo_color;c.a=value;m.material_override.albedo_color=c

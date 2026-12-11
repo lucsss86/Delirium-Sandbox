@@ -1,5 +1,7 @@
 extends RefCounted
 ## Data-only user mods. Imported files are never loaded as scripts or Godot resources.
+const Author=preload("res://scripts/creator_authoring.gd")
+const MAX_MANIFEST=512*1024
 const ROOT="user://phoria_mods"
 const MAX_BYTES=32*1024*1024
 const MAX_VERTICES=100000
@@ -33,6 +35,7 @@ func valid(d:Variant)->bool:
 		if not d.get("bones") is Array or d.bones.size()!=21:return false
 		for b in d.bones:
 			if not finite_vec(b):return false
+		if not Author.valid(d):return false
 		var weight:Variant=d.get("weight",77.0)
 		if not (weight is float or weight is int) or not is_finite(float(weight)) or weight<30 or weight>300:return false
 	elif d.get("type")=="object":
@@ -104,7 +107,7 @@ func _collect(node:Node,parent:Transform3D,out:Array,hints:Dictionary)->void:
 				for i in range(normal.size()):normal[i]=(nb*normal[i]).normalized()
 				a[Mesh.ARRAY_NORMAL]=normal
 			a[Mesh.ARRAY_TANGENT]=null;a[Mesh.ARRAY_BONES]=null;a[Mesh.ARRAY_WEIGHTS]=null
-			out.append({"a":a,"material":node.get_active_material(s)})
+			out.append({"a":a,"material":node.get_active_material(s),"name":str(node.name)+" / "+str(s+1)})
 			var node_name:String=str(node.name).to_lower()
 			if node_name.begins_with("body_"):
 				var part_index:int=int(node_name.trim_prefix("body_"))
@@ -163,14 +166,16 @@ static func physical_sizes(d:Dictionary,reference:Array)->PackedFloat32Array:
 	var torso:float=_chain(b,[0,7,8,9,10,11])/maxf(.01,_chain(r,[0,7,8,9,10,11]))
 	var width:float=v(b[13]).distance_to(v(b[17]))/maxf(.01,v(r[13]).distance_to(v(r[17])))
 	return PackedFloat32Array([clampf(legs,.65,1.4),clampf(arms,.65,1.4),clampf(torso,.65,1.4),clampf(width,.7,1.35),1,1,float(d.get("weight",77)),1.75])
-func make_mesh(data:Dictionary,bones:Array=[])->ArrayMesh:
+func make_mesh(data:Dictionary,bones:Array=[],settings:Dictionary={})->ArrayMesh:
 	var mesh:=ArrayMesh.new()
 	var centers:=PackedVector3Array()
 	for bone in bones:centers.append(v(bone))
-	for surface in data.surfaces:
+	for surface_index in range(data.surfaces.size()):
+		var surface:Dictionary=data.surfaces[surface_index]
 		var a:Array=surface.a.duplicate();var pts:PackedVector3Array=a[Mesh.ARRAY_VERTEX]
 		if bones.size()==21:
 			var bi:=PackedInt32Array();var bw:=PackedFloat32Array();bi.resize(pts.size()*4);bw.resize(pts.size()*4)
+			var overrides:=Author.raw_weights(settings,surface_index,pts.size())
 			for j in range(pts.size()):
 				var ids:Array[int]=[0,0,0,0];var ds:Array[float]=[INF,INF,INF,INF]
 				for i in range(21):
@@ -181,12 +186,13 @@ func make_mesh(data:Dictionary,bones:Array=[])->ArrayMesh:
 				for k in range(4):
 					var weight:float=1.0/pow(maxf(ds[k],0.0004),1.5);bw[j*4+k]=weight;bi[j*4+k]=ids[k];sum+=weight
 				for k in range(4):bw[j*4+k]/=sum
+				if overrides[j*2]!=255:Author.override_weights(bi,bw,j,int(overrides[j*2]),float(overrides[j*2+1])/255.0)
 			a[Mesh.ARRAY_BONES]=bi;a[Mesh.ARRAY_WEIGHTS]=bw
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,a)
 		mesh.surface_set_material(mesh.get_surface_count()-1,surface.material)
 	return mesh
 func save_mod(d:Dictionary,bytes:PackedByteArray)->bool:
-	if not valid(d) or bytes.is_empty():error="Invalid mod settings";return false
+	if not valid(d) or bytes.is_empty() or JSON.stringify(d).to_utf8_buffer().size()>MAX_MANIFEST:error="Invalid or oversized mod settings";return false
 	var dir:String=ROOT+"/"+d.id
 	DirAccess.make_dir_recursive_absolute(dir)
 	var f:=FileAccess.open(dir+"/model.glb",FileAccess.WRITE)
@@ -220,7 +226,7 @@ func _archive_ok(path:String)->bool:
 		if at+46+n+extra+comment>eocd:return false
 		var name:String=bytes.slice(at+46,at+46+n).get_string_from_utf8()
 		if seen.has(name) or (name!="model.glb" and name!="manifest.json"):return false
-		if size<=0 or size>(MAX_BYTES if name=="model.glb" else 65536):return false
+		if size<=0 or size>(MAX_BYTES if name=="model.glb" else MAX_MANIFEST):return false
 		seen[name]=true;at+=46+n+extra+comment
 	return seen.size()==2
 func import_mod(path:String)->String:
@@ -231,7 +237,9 @@ func import_mod(path:String)->String:
 	if files.size()!=2 or not files.has("manifest.json") or not files.has("model.glb"):pack.close();error="Only manifest.json and model.glb are allowed";return ""
 	var d:Variant=JSON.parse_string(pack.read_file("manifest.json").get_string_from_utf8());var bytes:=pack.read_file("model.glb");pack.close()
 	if not valid(d):error="Invalid mod manifest";return ""
-	if load_model(bytes,d.type).is_empty():return ""
+	var imported:=load_model(bytes,d.type)
+	if imported.is_empty():return ""
+	if d.type=="character" and not Author.weights_match(d,imported):error="Mesh assignments do not match imported model";return ""
 	# Import as a new local entry rather than overwriting the existing mod.
 	d.id="mod_"+str(Time.get_ticks_usec())+"_"+str(randi())
 	return d.id if save_mod(d,bytes) else ""
@@ -240,7 +248,8 @@ func resources(id:String)->Dictionary:
 	if not entries.has(id):return {}
 	var d:Dictionary=entries[id];var data:=load_model(FileAccess.get_file_as_bytes(ROOT+"/"+id+"/model.glb"),d.type)
 	if data.is_empty():return {}
-	var res:Dictionary={"mesh":make_mesh(data,d.get("bones",[])),"bounds":data.bounds}
+	if d.type=="character" and not Author.weights_match(d,data):error="Mesh assignments do not match model";return {}
+	var res:Dictionary={"mesh":make_mesh(data,d.get("bones",[]),d),"bounds":data.bounds}
 	if d.type=="character":
 		var skin:=Skin.new()
 		for i in range(21):skin.add_bind(i,Transform3D(Basis.IDENTITY,-v(d.bones[i])))
@@ -265,6 +274,8 @@ func attach_character(host,id:int,key:String)->bool:
 	for node in a.nodes:node.hide()
 	for eye in a.face:eye.queue_free()
 	a.face=[];a["custom_model_node"]=mi;a["custom_skeleton"]=skeleton;a["custom_bind_rot"]=bind_rot;a["custom_rig_bones"]=d.bones
+	if a.get("native_fitted",false) and not d.get("idle",{}).is_empty():
+		a["custom_idle"]=d.idle.duplicate(true);a["custom_idle_bind"]=Author.bind_idle(host.runtime,id,d.bones);a["custom_idle_owned"]=false
 	return true
 func update_character(a:Dictionary,runtime,id:int)->void:
 	if not a.has("custom_skeleton"):return
