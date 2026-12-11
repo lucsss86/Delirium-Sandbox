@@ -7,7 +7,11 @@ const CHILD_PART:Array[int]=[-1,2,3,-1,5,6,-1,8,9,10,11,12,-1,14,15,16,-1,18,19,
 const CONVERT:Quaternion=Quaternion(0.7071067812,0.0,0.0,0.7071067812)
 var clips:Dictionary={}
 var parents:Array=[]
-var raw:PackedFloat32Array
+const CHUNK_FLOATS:int=STRIDE*128
+const CACHE_CHUNKS:int=16
+var pose_file:FileAccess
+var frame_cache:Dictionary={}
+var frame_lru:Array[int]=[]
 var rest:Array[Transform3D]=[]
 var reference:Array[Transform3D]=[]
 var offsets:Array[Quaternion]=[]
@@ -17,23 +21,46 @@ var rig_parents:Array[int]=[]
 var hip_offset:=Vector3.ZERO
 var calibrated_rig:Array=[]
 func ready()->bool:
-	if not raw.is_empty():return true
+	if pose_file!=null and reference.size()==25:return true
 	var data:Variant=JSON.parse_string(FileAccess.get_file_as_string("res://assets/offboard/clips.json"))
 	if not data is Dictionary:return false
 	clips=data.get("clips",{});parents=data.get("parents",[])
 	if parents.size()!=25 or not clips.has("RIG_TPOSE"):return false
-	raw=FileAccess.get_file_as_bytes("res://assets/offboard/human_poses.f32").to_float32_array()
+	pose_file=FileAccess.open("res://assets/offboard/human_poses.f32",FileAccess.READ)
+	frame_cache.clear();frame_lru.clear();reference.clear()
+	if pose_file==null:return false
+	var bytes:int=pose_file.get_length()
 	for name in clips:
 		var c:Dictionary=clips[name]
-		if int(c.offset)%1000!=0 or int(c.offset)/4+int(c.frames)*STRIDE>raw.size():raw.clear();return false
+		var offset:int=int(c.offset);var frames:int=int(c.frames)
+		if offset<0 or frames<1 or offset%1000!=0 or offset+frames*STRIDE*4>bytes:
+			pose_file=null;return false
 	rest=sample_raw("RIG_TPOSE",0.0,false)
 	reference=globals(rest)
-	return reference.size()==25
+	if reference.size()!=25:
+		pose_file=null;frame_cache.clear();frame_lru.clear();return false
+	return true
 func _vec(a:Array)->Vector3:return Vector3(float(a[0]),float(a[1]),float(a[2]))
 func _q(a:Array)->Quaternion:return Quaternion(float(a[0]),float(a[1]),float(a[2]),float(a[3])).normalized()
-func _rotation(at:int)->Quaternion:return Quaternion(raw[at+3],raw[at+4],raw[at+5],raw[at+6]).normalized()
-func _scale(at:int)->Vector3:return Vector3(raw[at],raw[at+1],raw[at+2])
-func _translation(at:int)->Vector3:return Vector3(raw[at+7],raw[at+8],raw[at+9])
+func _read_block(at:int)->PackedFloat32Array:
+	if pose_file==null or at<0:return PackedFloat32Array()
+	@warning_ignore("integer_division")
+	var key:int=at/CHUNK_FLOATS
+	if frame_cache.has(key):
+		frame_lru.erase(key);frame_lru.append(key)
+		return frame_cache[key]
+	var offset:int=key*CHUNK_FLOATS*4
+	var count:int=mini(CHUNK_FLOATS*4,pose_file.get_length()-offset)
+	if count<=0 or count%4!=0:return PackedFloat32Array()
+	pose_file.seek(offset)
+	var data:PackedFloat32Array=pose_file.get_buffer(count).to_float32_array()
+	if data.size()*4!=count:return PackedFloat32Array()
+	frame_cache[key]=data;frame_lru.append(key)
+	if frame_lru.size()>CACHE_CHUNKS:frame_cache.erase(frame_lru.pop_front())
+	return data
+func _rotation(data:PackedFloat32Array,at:int)->Quaternion:return Quaternion(data[at+3],data[at+4],data[at+5],data[at+6]).normalized()
+func _scale(data:PackedFloat32Array,at:int)->Vector3:return Vector3(data[at],data[at+1],data[at+2])
+func _translation(data:PackedFloat32Array,at:int)->Vector3:return Vector3(data[at+7],data[at+8],data[at+9])
 func sample_raw(name:String,t:float,loop:bool)->Array[Transform3D]:
 	var result:Array[Transform3D]=[]
 	if not clips.has(name):return result
@@ -43,11 +70,15 @@ func sample_raw(name:String,t:float,loop:bool)->Array[Transform3D]:
 	var first:int=int(c.offset)/4+floori(pos)*STRIDE
 	var second:int=int(c.offset)/4+mini(floori(pos)+1,last)*STRIDE
 	var fraction:float=fposmod(pos,1.0)
+	var a_block:PackedFloat32Array=_read_block(first)
+	var b_block:PackedFloat32Array=a_block if second-first==0 or second%CHUNK_FLOATS>=first%CHUNK_FLOATS else _read_block(second)
+	var a_offset:int=first%CHUNK_FLOATS;var b_offset:int=second%CHUNK_FLOATS
+	if a_block.size()<a_offset+STRIDE or b_block.size()<b_offset+STRIDE:return result
 	for i in range(25):
-		var a:int=first+i*10;var b:int=second+i*10
-		var q:Quaternion=_rotation(a).slerp(_rotation(b),fraction).normalized()
-		var scale:Vector3=_scale(a).lerp(_scale(b),fraction)
-		result.append(Transform3D(Basis(q).scaled_local(scale),_translation(a).lerp(_translation(b),fraction)))
+		var a:int=a_offset+i*10;var b:int=b_offset+i*10
+		var q:Quaternion=_rotation(a_block,a).slerp(_rotation(b_block,b),fraction).normalized()
+		var scale:Vector3=_scale(a_block,a).lerp(_scale(b_block,b),fraction)
+		result.append(Transform3D(Basis(q).scaled_local(scale),_translation(a_block,a).lerp(_translation(b_block,b),fraction)))
 	return result
 func sample_local(name:String,t:float,loop:bool)->Array[Transform3D]:
 	var result:Array[Transform3D]=sample_raw(name,t,loop)
