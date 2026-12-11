@@ -163,6 +163,12 @@ func _category(name:String)->void:
 	for tab in npc_bar.get_children():tab.set_pressed_no_signal(tab.get_meta("category")==name)
 	match name:
 		"Models":
+			host._button(listing,"+  Character Studio",host.open_creator_studio.bind("character"))
+			for key in host.creator_mods.entries:
+				var mod:Dictionary=host.creator_mods.entries[key]
+				if mod.type=="character":
+					var b:Button=host._button(listing,str(mod.name)+(" ✓" if host.selected_model==key else ""),_select_model.bind(key))
+					b.tooltip_text="Select imported character for new Homers"
 			host._info(listing,"Selected model applies to newly spawned humanoids. Existing actors are unchanged.")
 			var cards:=GridContainer.new();cards.columns=3;listing.add_child(cards)
 			for model in ["Homer","Fred","Wilma"]:
@@ -213,6 +219,10 @@ func _category(name:String)->void:
 					var n:String=str(host.runtime.weapon_name(i))
 					if n.to_lower() not in ["unarmed","fist","fists"]:_item(n,{"kind":"gun","weapon":i,"name":n})
 		"Objects":
+			host._button(listing,"+  Object Studio",host.open_creator_studio.bind("object"))
+			for key in host.creator_mods.entries:
+				var mod:Dictionary=host.creator_mods.entries[key]
+				if mod.type=="object":_item(str(mod.name),{"kind":"prop","name":key})
 			for obj in OBJECTS:_item(obj,{"kind":"prop","name":obj})
 			for obj in preload("res://scripts/construction_catalog.gd").FURNITURE:_item(obj,{"kind":"prop","name":obj})
 			_item("Fire",{"kind":"fire","name":"Fire"})

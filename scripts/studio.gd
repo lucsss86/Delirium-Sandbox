@@ -14,6 +14,14 @@ var fire_system
 const EditorUI=preload("res://scripts/editor_theme.gd")
 const SpawnCatalog = preload("res://scripts/spawn_catalog.gd")
 var catalog
+var creator_mods=preload("res://scripts/creator_mods.gd").new()
+var creator_studio
+func open_creator_studio(kind:String)->void:
+	if is_instance_valid(creator_studio):return
+	if lan!=null and (lan.is_client() or lan.ready_for_clients):_set_status("Creator Studio is local-only");return
+	_cancel_physical_controls();_end_pointer();_cancel_click_walk()
+	creator_studio=preload("res://scripts/creator_studio.gd").new()
+	creator_studio.open(self,creator_mods,kind)
 var session_mode:=0 # 0 Playroom, 1 GTA Hero, 2 Physical Homer, 3 Animator, 4 Skate 3, 5 Sandbox Player
 const SESSION_NAMES=["Playroom","Retired","Physical Homer","Animator","Skate 3","Sandbox Player Mode"]
 const OffboardSandbox=preload("res://scripts/sandbox_offboard_mode.gd")
@@ -663,7 +671,7 @@ var wilma_eye_style:String="Homer"
 var wilma_character_text:String=""
 var wilma_rig:Array=[]
 func select_character_model(name:String)->void:
-	if name not in ["Homer","Fred","Wilma"]:return
+	if name not in ["Homer","Fred","Wilma"] and not creator_mods.entries.has(name):return
 	selected_model=name;fred_skin.set_enabled(name=="Fred")
 func _load_wilma()->bool:
 	if not wilma_rig.is_empty():return true
@@ -686,10 +694,15 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 	var model:String=selected_model
 	if role_internal in ["Mutated Homer","Distorted Homer"]:model="Homer"
 	var id:int=-1
+	var custom_model:bool=creator_mods.entries.has(model) and creator_mods.entries[model].type=="character"
+	if custom_model and creator_mods.resources(model).is_empty():_set_status("Custom character import failed");return
 	if model=="Wilma":
 		if not _load_wilma() or not runtime.has_method("spawn_character"):
 			_set_status("Wilma native rig unavailable — update the native bridge");return
 		id=runtime.spawn_character(pos,0.0,wilma_character_text,body,randi(),custom)
+	elif custom_model and body=="Average":
+		body="Custom";custom=creator_mods.physical_sizes(creator_mods.entries[model],rig)
+		id=runtime.spawn_body(pos,0.0,body,randi(),custom)
 	else:id=runtime.spawn(pos,0.0) if body=="Average" else runtime.spawn_body(pos,0.0,body,randi(),custom)
 	if id < 0:
 		_set_status("Spawn failed: " + str(runtime.last_error()))
@@ -733,6 +746,7 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 		nodes[part_index].set_meta("flow_part",actor_rig[part_index])
 	agents[id] = {"root":root,"nodes":nodes,"face":face.create(root) if face != null else [],"health":200.0,"body":body,"team":team,"rig":actor_rig,"custom":custom.duplicate()}
 	agents[id]["character_model"]=model
+	if custom_model:creator_mods.attach_character(self,id,model)
 	if model=="Fred":fred_skin.apply(id)
 	elif model=="Wilma":
 		root.name="Wilma_%d"%id
@@ -808,6 +822,7 @@ func _update_homer(id:int) -> void:
 			nodes[i].transform = Transform3D(Basis(ZUP*q),Vector3(frames[j],frames[j+2],-frames[j+1]))
 			if nodes[i].has_meta("flow_cut") and not runtime.is_severed(id,i):nodes[i].remove_meta("flow_cut")
 		agents[id]["rendered_frames"]=frames
+		if agents[id].has("custom_skeleton"):creator_mods.update_character(agents[id])
 	var blob:MeshInstance3D=agents[id].get("contact_shadow")
 	var shadow_due:bool=not agents[id].has("ao_frame") or Engine.get_physics_frames()-int(agents[id].get("ao_frame",0))>=(4 if OS.has_feature("mobile") else 2)
 	if is_instance_valid(blob) and shadow_due:
@@ -857,7 +872,7 @@ func _update_homer(id:int) -> void:
 		if tag.text!=text_now:tag.text=text_now
 	if bool(agents[id].get("fred_skin",false)) or agents[id].get("wilma_eyes", "") == "Fred":
 		fred_skin.refresh_eyes(id)
-	elif face != null:
+	elif face != null and not agents[id].has("custom_skeleton"):
 		var mood:float=0.0
 		var emotion:=Vector4.ZERO
 		if sandbox!=null:
@@ -881,6 +896,8 @@ func _can_add_prop(extra:int=1)->bool:
 
 const Construction=preload("res://scripts/construction_catalog.gd")
 func _spawn_prop(kind:String,at:Vector3=Vector3.INF) -> void:
+	if kind.begins_with("mod_") and creator_mods.entries.has(kind):
+		creator_mods.spawn_object(self,kind,at if at.is_finite() else Vector3(target.x,0,target.z));return
 	if Construction.is_structure(kind) and kind!="Pillar":
 		_set_status("Permanent geometry is available in Map Maker only");return
 	if not _can_add_prop(Construction.count_for(kind)):
@@ -1330,6 +1347,7 @@ func _sync_native_network()->void:
 				wilma_idle_owned.erase(id)
 
 func _physics_process(delta:float) -> void:
+	if is_instance_valid(creator_studio):return
 	if lan!=null and lan.is_client() and not lan.skate_room:lan.client_tick(delta);return
 	if frontend_active:return
 	if catalog!=null:catalog.tick()
@@ -1508,6 +1526,7 @@ func _rotation_tick(dt:float)->void:
 		var impulse:Vector3=axis.cross(arm).normalized()*axis.length()*dt*9.0
 		runtime.animal_hit(animal_drag_id,animal_drag_part,p+arm,impulse,0.0);runtime.animal_hit(animal_drag_id,animal_drag_part,p-arm,-impulse,0.0)
 func _process(delta:float) -> void:
+	if is_instance_valid(creator_studio):return
 	_sync_sandbox_mouse()
 	_rotation_tick(delta)
 	MusicManager.set_context(frontend_active)
@@ -1869,6 +1888,7 @@ func _touch_action(name:String)->void:
 		"Freeze":_freeze_target(true)
 		"Spawn":_open_named("Spawn")
 func _input(event:InputEvent)->void:
+	if is_instance_valid(creator_studio):return
 	if frontend_active or frontend_input_blocked:return
 	if is_instance_valid(rotation_pad) and rotation_pad.consume(event):get_viewport().set_input_as_handled();return
 	if event is InputEventKey and get_viewport().gui_get_focus_owner() is LineEdit and event.keycode!=KEY_ESCAPE:return
@@ -4878,6 +4898,9 @@ func _gta_stop_task()->void:
 	_set_status("Native GTA task stopped")
 
 func _catalog_prop_size(kind:String)->Vector3:
+	if creator_mods.entries.has(kind) and creator_mods.entries[kind].type=="object":
+		var res:Dictionary=creator_mods.resources(kind)
+		if not res.is_empty():return res.bounds.size
 	if Construction.DIMS.has(kind) and kind!="Pillar":return Construction.dimensions(kind)
 	return {"Ball":Vector3.ONE*0.5,"Wrecking ball":Vector3.ONE,"Small ball":Vector3.ONE*0.24,"Large ball":Vector3.ONE*1.6,"Barrel":Vector3(0.58,0.88,0.58),"Traffic barrel":Vector3(0.6,0.9,0.6),"Heavy block":Vector3(1,0.8,0.8),"Ramp":Vector3(1.4,0.25,2.4),"Concrete slab":Vector3(1.6,0.22,0.85),"Wood plank":Vector3(0.28,0.13,2.5),"Steel beam":Vector3(0.35,0.35,2.2),"Pillar":Vector3(0.44,1.8,0.44),"Taxi":Vector3(1.8,1.5,4.3),"Police cruiser":Vector3(1.8,1.5,4.3),"Vehicle chassis":Vector3(1.6,0.22,2.6),"Robot chassis":Vector3(0.85,0.42,0.95),"Robot limb":Vector3(0.16,0.65,0.18),"Exoskeleton frame":Vector3(0.68,1.1,0.20),"Seat":Vector3(0.55,0.76,0.55),"Tire":Vector3(0.70,0.25,0.70),"Steering wheel prop":Vector3(0.38,0.10,0.38),"Turbine housing":Vector3(0.55,0.65,0.55),"Jet nozzle":Vector3(0.45,0.80,0.45),"Turret mount":Vector3(0.52,0.42,0.62),"Pressure plate":Vector3(0.75,0.08,0.75),"Servo housing":Vector3(0.22,0.25,0.22),"Battery pack":Vector3(0.42,0.25,0.32),"Solar panel":Vector3(1.2,0.07,0.8)}.get(kind,Vector3.ONE*0.65)
 
