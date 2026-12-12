@@ -16,6 +16,12 @@ var fp_camera_mask:int=0
 var fp_arms:MeshInstance3D
 var fp_gun_mesh:Node3D
 var fp_gun_rest:=Vector3.ZERO
+# The local armed viewmodel is a presentation-only copy; native bodies and
+# world-space grips keep their exact physical transforms.
+var fp_armed_skeleton:Skeleton3D
+var fp_armed_weapon:Node3D
+var fp_armed_source:Node3D
+var fp_armed_layers:Dictionary={}
 var crouched:bool=false
 var fire_held:bool=false
 var retry_fire:float=0.0
@@ -114,7 +120,16 @@ func eye_camera()->bool:
 func _restore_fp_gun()->void:
 	if is_instance_valid(fp_gun_mesh):fp_gun_mesh.position=fp_gun_rest
 	fp_gun_mesh=null
+func _clear_armed_view()->void:
+	for item in fp_armed_layers:
+		if is_instance_valid(item):item.layers=fp_armed_layers[item]
+	fp_armed_layers.clear();fp_armed_source=null
+	if is_instance_valid(fp_armed_weapon):fp_armed_weapon.hide();fp_armed_weapon.queue_free()
+	fp_armed_weapon=null
+	if is_instance_valid(fp_armed_skeleton):fp_armed_skeleton.queue_free()
+	fp_armed_skeleton=null
 func _clear_fp_visual()->void:
+	_clear_armed_view()
 	_restore_fp_gun()
 	if is_instance_valid(fp_skin):fp_skin.layers=fp_skin_layers
 	if is_instance_valid(fp_camera):fp_camera.cull_mask=fp_camera_mask
@@ -131,6 +146,7 @@ func _imported_first_person(a:Dictionary)->bool:
 	var mesh:MeshInstance3D=data.get("mesh") if not data.is_empty() else null
 	if not is_instance_valid(mesh):return false
 	if fp_skin!=mesh or fp_camera!=host.cam:
+		_clear_armed_view()
 		if is_instance_valid(fp_skin):fp_skin.layers=fp_skin_layers
 		if is_instance_valid(fp_camera):fp_camera.cull_mask=fp_camera_mask
 		if is_instance_valid(fp_arms):fp_arms.hide();fp_arms.queue_free()
@@ -141,8 +157,44 @@ func _imported_first_person(a:Dictionary)->bool:
 		fp_arms.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		a.root.add_child(fp_arms);fp_arms.skeleton=fp_arms.get_path_to(data.skeleton)
 		fp_arms.custom_aabb=mesh.custom_aabb
-	# Real arms track the physical skeleton; no duplicate pose/arm solver.
-	if fp_arms.transform!=mesh.transform:fp_arms.transform=mesh.transform
+	# For an ordinary held firearm, render a local copy of the live arm pose
+	# and gun together. Long stocks otherwise intersect the eye on this rig.
+	var off=host.offboard_sandbox
+	var gun:Variant=a.get("held_weapon_visual")
+	var visual:Node3D=null
+	var armed:bool=sandbox.equipped=="Gun" and is_instance_valid(gun) and gun.has_meta("held_grip") and off!=null and off.owns(sandbox.hero) and not off.special_pose and not host._xray_actor(sandbox.hero)
+	if armed:
+		for child in gun.get_children():
+			if child is GripModel:visual=child;break
+	if is_instance_valid(visual):
+		if fp_armed_source!=visual or not is_instance_valid(fp_armed_skeleton):
+			_clear_armed_view()
+			fp_armed_source=visual
+			fp_armed_skeleton=Skeleton3D.new();fp_armed_skeleton.name="ALSArmedViewSkeleton";a.root.add_child(fp_armed_skeleton)
+			for i in range(21):
+				fp_armed_skeleton.add_bone("native_"+str(i));fp_armed_skeleton.set_bone_pose_scale(i,data.fit.sizes[i])
+			fp_arms.skeleton=fp_arms.get_path_to(fp_armed_skeleton)
+			fp_armed_weapon=GripModel.new();fp_armed_weapon.name="ALSArmedViewWeapon";a.root.add_child(fp_armed_weapon);fp_armed_weapon.set_model(visual.model)
+			for item in visual.get_children():
+				if item is GeometryInstance3D:fp_armed_layers[item]=item.layers;item.layers=FP_BODY_LAYER
+			for item in fp_armed_weapon.get_children():
+				if item is GeometryInstance3D:item.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var pistol:bool=visual.model in ["pistol","deagle","taser"]
+		var arm_scale:float=clampf(float(a.rig[18].half)/maxf(.001,float(host.als_mannequin.authored_rig[18].half)),.65,1.55)
+		# Camera-space translation of the entire assembly preserves hand contact.
+		# It does not modify the physical gun, hit detection, or the actual aim ray.
+		var shift:Vector3=host.cam.global_basis*Vector3(0.025,-0.025 if pistol else -0.075,-0.12 if pistol else -0.30)*arm_scale
+		var physical:Skeleton3D=data.skeleton
+		fp_armed_skeleton.global_transform=physical.global_transform;fp_armed_skeleton.global_position+=shift
+		fp_arms.global_transform=mesh.global_transform;fp_arms.global_position+=shift
+		for i in range(21):
+			fp_armed_skeleton.set_bone_pose_position(i,physical.get_bone_pose_position(i))
+			fp_armed_skeleton.set_bone_pose_rotation(i,physical.get_bone_pose_rotation(i))
+		fp_armed_weapon.global_transform=visual.global_transform;fp_armed_weapon.global_position+=shift
+	else:
+		if is_instance_valid(fp_armed_skeleton):
+			fp_arms.skeleton=fp_arms.get_path_to(data.skeleton);_clear_armed_view()
+		if fp_arms.transform!=mesh.transform:fp_arms.transform=mesh.transform
 	fp_arms.visible=mesh.visible and not host._xray_actor(sandbox.hero)
 	return true
 func first_person_visual_tick(dt:float)->void:
