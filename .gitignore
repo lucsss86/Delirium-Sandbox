@@ -1,10 +1,2 @@
 # Godot-generated import and editor cache
 /.godot/
-
-# Local OS / editor artifacts (not project source)
-.DS_Store
-Thumbs.db
-*.swp
-*.tmp
-__pycache__/
-*.pyc
