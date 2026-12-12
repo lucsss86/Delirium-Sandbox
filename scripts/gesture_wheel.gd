@@ -29,8 +29,7 @@ const HANDS=["BOTH","LEFT","RIGHT"]
 var moving:Array[String]=[]
 var moving_labels:Array[String]=[]
 func _load_moving()->void:
-	if not moving.is_empty():return
-	var data:Variant=preload("res://scripts/offboard_emotes.gd").shared_data()
+	var data:Variant=JSON.parse_string(preload("res://scripts/lossless_asset.gd").text("res://assets/offboard/combat_emotes.json"))
 	if not data is Dictionary:return
 	var channels:Dictionary=data.get("channels",{})
 	for key in channels:
@@ -67,6 +66,7 @@ func _ready() -> void:
 	frost.mouse_filter=Control.MOUSE_FILTER_IGNORE;frost.show_behind_parent=true
 	frost.add_theme_stylebox_override("panel",preload("res://scripts/editor_theme.gd").card(Color(1,1,1,0.28)))
 	add_child(frost,false,Node.INTERNAL_MODE_FRONT);frost.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_load_moving()
 	resized.connect(queue_redraw)
 	hide()
 
@@ -127,9 +127,7 @@ func _commit(pos: Vector2) -> void:
 		return
 	var header:int=_header_at(pos)
 	if header==0:
-		catalog_mode=(catalog_mode+1)%3 if not air_page else 0
-		if catalog_mode==2:_load_moving()
-		air_page=false;ground_page=0;queue_redraw();return
+		catalog_mode=(catalog_mode+1)%3 if not air_page else 0;air_page=false;ground_page=0;queue_redraw();return
 	if header==1:
 		hand_index=(hand_index+1)%HANDS.size();queue_redraw();return
 	if header==2:
