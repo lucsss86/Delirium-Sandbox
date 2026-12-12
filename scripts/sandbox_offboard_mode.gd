@@ -855,12 +855,21 @@ func aim_weapon_pose(f:PackedFloat32Array,source_grip:Vector3=Vector3.INF)->Pack
 			"ak47","rifle":hold=Vector3(0.23,-0.045,0.085)
 			"sniper":hold=Vector3(0.24,0.01,0.065)
 	var grip:Vector3=source_grip if source_grip.is_finite() else shoulder+want*hold.x+side*hold.y-up*hold.z
-	# First-person ready pose: raise and extend the actual grip, not the camera or gun mesh.
-	# IK retains bone lengths and the supporting hand follows the same weapon transform.
+	# Keep ALS firearms in the lower peripheral view. Move the real physical grip,
+	# not just the weapon mesh: the support hand and muzzle still share its transform.
+	# The authored overlay supplies shoulders and elbow bend; IK limits reach.
 	if host.sandbox.player_tools.first_person:
 		var view_up:Vector3=host.cam.global_basis.y if host.cam!=null else up
 		var view_forward:Vector3=camera_forward.normalized()
-		grip+=view_up*(0.09 if pistol else 0.14)+view_forward*(0.075 if pistol else 0.10)-side*(0.07 if pistol else 0.045)
+		if not phys and host.cam!=null and host.agents[actor].has("als_skin"):
+			var arm_span:float=world(joint(f,18,r)).distance_to(world(joint(f,19,r)))+world(joint(f,19,r)).distance_to(world(joint(f,20,r)))
+			var scale:float=clampf(arm_span/0.50,0.65,1.55)
+			var eye:Transform3D=host.cam.global_transform
+			# Lower and further away than the old near-eye ready pose. The stock
+			# and support hand require a shorter reach for long guns than pistols.
+			grip=eye*Vector3((0.07 if pistol else 0.11)*scale,-(0.14 if pistol else 0.15)*scale,-(0.55 if pistol else 0.44)*scale)
+		else:
+			grip+=view_up*(0.09 if pistol else 0.14)+view_forward*(0.075 if pistol else 0.10)-side*(0.07 if pistol else 0.045)
 	if host.sandbox.equipped=="Toolgun" and host.mechanisms!=null:grip-=want*0.045*clampf(host.mechanisms.toolgun_pulse/0.22,0.0,1.0)
 	if host.sandbox.equipped=="Gun":
 		var recoil:float=clampf(host.sandbox.weapon_fx.pulse(actor)/0.15,0.0,1.0)
