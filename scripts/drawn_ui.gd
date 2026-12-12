@@ -145,7 +145,7 @@ func refresh()->void:
 		if active and name not in PRIMARY_TABS:active_secondary=name
 	controls["More"].tooltip_text=("Close extra tabs" if expanded else "More tabs (+)") + (" • "+active_secondary if not active_secondary.is_empty() else "")
 	controls["Pause"].tooltip_text="Pause" if host.running else "Resume"
-	controls["Camera"].tooltip_text="Camera: "+("Free camera" if host.free_move else "Follow Homer")
+	controls["Camera"].tooltip_text="Camera: "+("Free camera" if host.free_move else "First person" if host.sandbox!=null and host.sandbox.player_tools.first_person else "Follow player")
 	controls["Mode"].tooltip_text="Choose gamemode: "+host.SESSION_NAMES[host.session_mode]
 	controls["ModeName"].text=host.SESSION_NAMES[host.session_mode]+"  ▾"
 	# No replacement glyph or permanent selection frame: preserve the reference artwork.

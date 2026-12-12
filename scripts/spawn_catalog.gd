@@ -170,6 +170,7 @@ func _category(name:String)->void:
 			var cards:=GridContainer.new();cards.columns=3 if expanded else 2;cards.size_flags_horizontal=Control.SIZE_EXPAND_FILL;listing.add_child(cards);item_grid=cards
 			for model in ["Homer","Fred","Wilma"]:
 				_model_card(cards,model,model,load("res://assets/skins/preview_"+model.to_lower()+".png"))
+			_model_card(cards,"ALS","ALS Mannequin",load("res://assets/skins/preview_als.png"))
 			for key in host.creator_mods.entries:
 				var mod:Dictionary=host.creator_mods.entries[key]
 				if mod.type!="character":continue

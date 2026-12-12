@@ -13,6 +13,8 @@ var pose_file:FileAccess
 var frame_cache:Dictionary={}
 var frame_lru:Array[int]=[]
 var rest:Array[Transform3D]=[]
+var rest_rotations:Array[Quaternion]=[]
+var rest_scales:Array[Vector3]=[]
 var reference:Array[Transform3D]=[]
 var offsets:Array[Quaternion]=[]
 var own:Array[Vector3]=[]
@@ -36,6 +38,8 @@ func ready()->bool:
 		if offset<0 or frames<1 or offset%1000!=0 or offset+frames*STRIDE*4>bytes:
 			pose_file=null;return false
 	rest=sample_raw("RIG_TPOSE",0.0,false)
+	rest_rotations.clear();rest_scales.clear()
+	for t in rest:rest_rotations.append(t.basis.orthonormalized().get_rotation_quaternion());rest_scales.append(t.basis.get_scale())
 	reference=globals(rest)
 	if reference.size()!=25:
 		pose_file=null;frame_cache.clear();frame_lru.clear();return false
@@ -87,9 +91,9 @@ func sample_local(name:String,t:float,loop:bool)->Array[Transform3D]:
 		for i in range(1,25):
 			# Match AnimationBank::sample exactly: scale is componentwise; translation rotates, not scales.
 			var r:Transform3D=rest[i];var d:Transform3D=result[i]
-			var rq:Quaternion=r.basis.orthonormalized().get_rotation_quaternion()
+			var rq:Quaternion=rest_rotations[i]
 			var dq:Quaternion=d.basis.orthonormalized().get_rotation_quaternion()
-			result[i]=Transform3D(Basis((rq*dq).normalized()).scaled_local(r.basis.get_scale()*d.basis.get_scale()),r.origin+rq*d.origin)
+			result[i]=Transform3D(Basis((rq*dq).normalized()).scaled_local(rest_scales[i]*d.basis.get_scale()),r.origin+rq*d.origin)
 	return result
 func globals(local:Array[Transform3D])->Array[Transform3D]:
 	var out:Array[Transform3D]=[Transform3D.IDENTITY]
@@ -144,7 +148,8 @@ func retarget(rig:Array,clip:String,t:float,loop:bool,feet:Vector3,yaw:float,ges
 		var first:String=channel.a
 		var second:String=channel.get("b","")
 		var a_pose:Array[Transform3D]=sample_local(first,float(channel.time),bool(channel.loop))
-		var b_pose:Array[Transform3D]=sample_local(second,float(channel.time_b),bool(channel.loop)) if not second.is_empty() else []
+		var b_pose:Array[Transform3D]=[]
+		if not second.is_empty():b_pose=sample_local(second,float(channel.time_b),bool(channel.loop))
 		var aw:Array=clips.get(first,{}).get("channel_weights",[])
 		var bw:Array=clips.get(second,{}).get("channel_weights",[])
 		if a_pose.size()==25 and aw.size()==25:

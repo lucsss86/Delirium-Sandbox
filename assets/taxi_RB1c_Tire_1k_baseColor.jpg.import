@@ -4,9 +4,8 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://csyb3v1som8k8"
 path.s3tc="res://.godot/imported/taxi_RB1c_Tire_1k_baseColor.jpg-aa4821ed57991ea92b3bce44b174a16a.s3tc.ctex"
-path.etc2="res://.godot/imported/taxi_RB1c_Tire_1k_baseColor.jpg-aa4821ed57991ea92b3bce44b174a16a.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"imported_formats": ["s3tc_bptc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -16,7 +15,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/taxi_RB1c_Tire_1k_baseColor.jpg"
-dest_files=["res://.godot/imported/taxi_RB1c_Tire_1k_baseColor.jpg-aa4821ed57991ea92b3bce44b174a16a.s3tc.ctex", "res://.godot/imported/taxi_RB1c_Tire_1k_baseColor.jpg-aa4821ed57991ea92b3bce44b174a16a.etc2.ctex"]
+dest_files=["res://.godot/imported/taxi_RB1c_Tire_1k_baseColor.jpg-aa4821ed57991ea92b3bce44b174a16a.s3tc.ctex"]
 
 [params]
 

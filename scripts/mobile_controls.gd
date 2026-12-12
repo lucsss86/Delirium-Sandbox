@@ -107,6 +107,7 @@ var weapon_label:="PHYSGUN"
 var active_tool := "Grab"
 var holding := false
 var sprinting := false
+var crouching := false
 var radius := 70.0
 var center := Vector2.ZERO
 var actions: Dictionary = {}
@@ -243,7 +244,8 @@ func _layout()->void:
 		var quick_r: float = minf(clampf(short_side * 0.055 * button_size, 24.0, 42.0),size.x/22.0)
 		var quick_gap: float = quick_r * 2.5
 		var quick_center: Vector2 = Vector2(size.x * 0.5, quick_r + margin)
-		_add("Gestures", quick_center-Vector2(quick_gap*0.5,0),quick_r)
+		_add("Gestures", quick_center+Vector2(-quick_gap*3.0,quick_gap),quick_r)
+		_add("Crouch",quick_center+Vector2(quick_gap*3.0,quick_gap),quick_r)
 		_add("Climb", quick_center-Vector2(quick_gap*1.5,0),quick_r)
 		_add("Ragdoll",quick_center-Vector2(quick_gap*2.5,0),quick_r)
 		_add("Release",quick_center+Vector2(quick_gap*0.5,0),quick_r)
@@ -265,8 +267,10 @@ func configure(on:bool)->void:
 	_layout()
 func update_context(item:String,tool:String,held:bool,run:bool,melee:bool=false,label:String="")->void:
 	if item==equipped and tool==active_tool and held==holding and run==sprinting and melee==melee_weapon and label==weapon_label:return
+	var layout_changed:bool=item!=equipped or tool!=active_tool or held!=holding or melee!=melee_weapon
 	equipped=item;active_tool=tool;holding=held;sprinting=run;melee_weapon=melee;weapon_label=label
-	_layout()
+	if layout_changed:_layout()
+	else:queue_redraw()
 func hit(screen:Vector2)->String:
 	if not is_visible_in_tree() or not get_global_rect().has_point(screen):return ""
 	var local:=screen-get_global_rect().position
@@ -341,7 +345,7 @@ func _draw()->void:
 	if sandbox_mode or freecam_mode or taxi_mode:_draw_stick(center,radius,joystick,move_active)
 	for name in actions:
 		var a:Array=actions[name];var at:Vector2=a[0];var r:float=a[1]
-		var active:bool=pressed_actions.has(name) or (name=="Run" and sprinting)
+		var active:bool=pressed_actions.has(name) or (name=="Run" and sprinting) or (name=="Crouch" and crouching)
 		if name in DRAG_ACTIONS:
 			_draw_stick(at,r,drag_vectors.get(name,Vector2.ZERO),active,name)
 			if name=="PunchStick":
@@ -355,7 +359,10 @@ func _draw()->void:
 			if name in ["PhysFire","Near","Far","Tilt","Crouch","Gestures","Climb","Release","Ragdoll","ActiveRagdoll","Dive","Ride","PoseWheel","HoldPose","Flight","Equip","Layout","GetUp"]:
 				var text:String={"PhysFire":"HOLD","Near":"NEAR","Far":"FAR","Tilt":"TILT","Crouch":"CROUCH","Gestures":"GESTURES","Climb":"CLIMB","Release":"DROP","Ragdoll":"LIMP","ActiveRagdoll":"ACTIVE","Dive":"DIVE","Ride":"RIDE","PoseWheel":"POSES","HoldPose":"HOLD","Flight":"FLY","Layout":"EDIT","GetUp":str(ceili(getup_cooldown))+"s" if getup_cooldown>0 else "GET UP","Equip":weapon_label if not weapon_label.is_empty() else "WEAPONS"}[name]
 				var font:Font=ThemeDB.fallback_font
-				draw_string(font,at+Vector2(-r*0.75,r*0.82),text,HORIZONTAL_ALIGNMENT_CENTER,r*1.5,mini(12,int(r*0.45)),INK)
+				var font_size:int=mini(12,int(r*.45))
+				var width:float=r*1.96
+				while font_size>6 and font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x>width:font_size-=1
+				draw_string(font,at+Vector2(-width*.5,r*.82),text,HORIZONTAL_ALIGNMENT_CENTER,width,font_size,INK)
 	if physical_mode and sandbox_mode and not freecam_mode and not taxi_mode:
 		var width:float=radius*1.55;var pos:=center+Vector2(-width*0.5,radius+5)
 		draw_rect(Rect2(pos,Vector2(width,4)),Color(0.12,0.12,0.12,0.45))

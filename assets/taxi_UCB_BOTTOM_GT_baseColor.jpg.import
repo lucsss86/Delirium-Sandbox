@@ -4,9 +4,8 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://kvvuo67v433e"
 path.s3tc="res://.godot/imported/taxi_UCB_BOTTOM_GT_baseColor.jpg-e46369d1ae86b57e4287f03e633e3791.s3tc.ctex"
-path.etc2="res://.godot/imported/taxi_UCB_BOTTOM_GT_baseColor.jpg-e46369d1ae86b57e4287f03e633e3791.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"imported_formats": ["s3tc_bptc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -16,7 +15,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/taxi_UCB_BOTTOM_GT_baseColor.jpg"
-dest_files=["res://.godot/imported/taxi_UCB_BOTTOM_GT_baseColor.jpg-e46369d1ae86b57e4287f03e633e3791.s3tc.ctex", "res://.godot/imported/taxi_UCB_BOTTOM_GT_baseColor.jpg-e46369d1ae86b57e4287f03e633e3791.etc2.ctex"]
+dest_files=["res://.godot/imported/taxi_UCB_BOTTOM_GT_baseColor.jpg-e46369d1ae86b57e4287f03e633e3791.s3tc.ctex"]
 
 [params]
 

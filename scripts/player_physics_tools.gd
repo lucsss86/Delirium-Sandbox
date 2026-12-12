@@ -8,6 +8,12 @@ var fp_actor:=-1
 var fp_nodes:Dictionary={}
 var fp_hidden:Array=[]
 var fp_weight:=0.0
+const FP_BODY_LAYER:int=1<<19
+var fp_skin:MeshInstance3D
+var fp_skin_layers:int=1
+var fp_camera:Camera3D
+var fp_camera_mask:int=0
+var fp_arms:MeshInstance3D
 var fp_gun_mesh:Node3D
 var fp_gun_rest:=Vector3.ZERO
 var crouched:bool=false
@@ -88,7 +94,8 @@ func limit_camera_input()->void:
 func eye_camera()->bool:
 	if not first_person or not active():return false
 	var id:int=sandbox.hero
-	var f:PackedFloat32Array=host.runtime.part_frames(id)
+	var f:PackedFloat32Array=host.agents[id].get("rendered_frames",PackedFloat32Array())
+	if f.size()!=147:f=host.runtime.part_frames(id)
 	if f.size()!=147 or host.runtime.is_severed(id,12):return false
 	var angles:Vector2=Vector2(host.yaw,host.pitch) if host.session_mode==5 else view_angles(id,f)
 	if host.session_mode!=5:
@@ -101,7 +108,7 @@ func eye_camera()->bool:
 	var native_axis:Vector3=host.recovery._q(f,12)*Vector3.UP
 	var axis:=Vector3(native_axis.x,native_axis.z,-native_axis.y)
 	var clearance:float=float(part["radius"])+float(part.get("half",0.0))*absf(axis.dot(horizontal))+EYE_CLEARANCE
-	host.cam.global_position=head+horizontal*(clearance if host.session_mode!=5 else maxf(0.015,clearance-0.065))
+	host.cam.global_position=head+horizontal*clearance
 	host.cam.look_at(host.cam.global_position+direction,Vector3.UP)
 	return true
 func _restore_fp_gun()->void:
@@ -109,20 +116,46 @@ func _restore_fp_gun()->void:
 	fp_gun_mesh=null
 func _clear_fp_visual()->void:
 	_restore_fp_gun()
+	if is_instance_valid(fp_skin):fp_skin.layers=fp_skin_layers
+	if is_instance_valid(fp_camera):fp_camera.cull_mask=fp_camera_mask
+	if is_instance_valid(fp_arms):fp_arms.hide();fp_arms.queue_free()
+	fp_skin=null;fp_camera=null;fp_arms=null
 	for item in fp_hidden:
 		if is_instance_valid(item):item.show()
 	fp_hidden.clear()
 	for item in fp_nodes.values():
 		if is_instance_valid(item):item.queue_free()
 	fp_nodes.clear();fp_actor=-1;fp_weight=0.0
+func _imported_first_person(a:Dictionary)->bool:
+	var data:Dictionary=a.get("als_skin",{})
+	var mesh:MeshInstance3D=data.get("mesh") if not data.is_empty() else null
+	if not is_instance_valid(mesh):return false
+	if fp_skin!=mesh or fp_camera!=host.cam:
+		if is_instance_valid(fp_skin):fp_skin.layers=fp_skin_layers
+		if is_instance_valid(fp_camera):fp_camera.cull_mask=fp_camera_mask
+		if is_instance_valid(fp_arms):fp_arms.hide();fp_arms.queue_free()
+		fp_skin=mesh;fp_skin_layers=mesh.layers;fp_camera=host.cam;fp_camera_mask=fp_camera.cull_mask
+		fp_skin.layers=FP_BODY_LAYER;fp_camera.cull_mask=fp_camera_mask&~FP_BODY_LAYER
+		fp_arms=MeshInstance3D.new();fp_arms.name="ALSFirstPersonArms"
+		fp_arms.mesh=host.als_mannequin.first_person_mesh();fp_arms.skin=data.fit.skin
+		fp_arms.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		a.root.add_child(fp_arms);fp_arms.skeleton=fp_arms.get_path_to(data.skeleton)
+		fp_arms.custom_aabb=mesh.custom_aabb
+	# Real arms track the physical skeleton; no duplicate pose/arm solver.
+	if fp_arms.transform!=mesh.transform:fp_arms.transform=mesh.transform
+	fp_arms.visible=mesh.visible and not host._xray_actor(sandbox.hero)
+	return true
 func first_person_visual_tick(dt:float)->void:
-	if not first_person or not active() or host.session_mode!=5 or host.cam==null or not host.agents.has(sandbox.hero):
+	if not first_person or not active() or host.cam==null or not host.agents.has(sandbox.hero):
 		if fp_actor>=0:_clear_fp_visual()
 		return
 	var id:int=sandbox.hero;var a:Dictionary=host.agents[id]
 	if fp_actor!=id:_clear_fp_visual();fp_actor=id
-	var f:PackedFloat32Array=host.runtime.part_frames(id)
+	var f:PackedFloat32Array=a.get("rendered_frames",PackedFloat32Array())
+	if f.size()!=147:f=host.runtime.part_frames(id)
 	if f.size()!=147 or host.runtime.is_severed(id,12):_clear_fp_visual();return
+	if _imported_first_person(a):return
+	if host.session_mode!=5:return
 	var parts:Array=a["nodes"]
 	# Hide the head and its facial mesh from the local camera, not the body.
 	for face_part in [parts[12]]+a.get("face",[]):

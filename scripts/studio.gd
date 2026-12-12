@@ -667,12 +667,13 @@ func _refresh_shadow_mode()->void:
 		agents[id].erase("ao_frame")
 
 var fred_skin=preload("res://scripts/fred_skin.gd").new(self)
+var als_mannequin=preload("res://scripts/als_mannequin.gd").new(self)
 var selected_model:String="Homer"
 var wilma_eye_style:String="Homer"
 var wilma_character_text:String=""
 var wilma_rig:Array=[]
 func select_character_model(name:String)->void:
-	if name not in ["Homer","Fred","Wilma"] and not creator_mods.entries.has(name):return
+	if name not in ["Homer","Fred","Wilma","ALS"] and not creator_mods.entries.has(name):return
 	selected_model=name;fred_skin.set_enabled(name=="Fred")
 func _load_wilma()->bool:
 	if not wilma_rig.is_empty():return true
@@ -704,6 +705,8 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 		if not _load_wilma() or not runtime.has_method("spawn_character"):
 			_set_status("Wilma native rig unavailable — update the native bridge");return
 		id=runtime.spawn_character(pos,0.0,wilma_character_text,body,randi(),custom)
+	elif model=="ALS":
+		id=als_mannequin.spawn_native(pos,body,custom)
 	elif bound_model:
 		var entry:Dictionary=creator_mods.entries[model]
 		binding_ref=PhysicalBinding.capture_reference(runtime,entry)
@@ -725,7 +728,7 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 	var nodes: Array[MeshInstance3D] = []
 	if shared_body_meshes.size()>192:shared_body_meshes.clear()
 	var dims:PackedFloat32Array=runtime.body_dimensions(id)
-	var actor_rig:Array=(wilma_rig if model=="Wilma" else rig).duplicate(true)
+	var actor_rig:Array=(wilma_rig if model=="Wilma" else als_mannequin.authored_rig if model=="ALS" else rig).duplicate(true)
 	if model=="Wilma":actor_rig[0]["model_slot"]="wilma"
 	for part_index in range(actor_rig.size()):
 		var p:Dictionary=actor_rig[part_index]
@@ -764,7 +767,9 @@ func _spawn_homer(at:Vector3 = Vector3.INF, role_internal:String="", body:String
 			runtime.remove(id);root.queue_free();agents.erase(id)
 			_set_status("Custom character rig attachment failed");return
 		if native_fitted:creator_mods.fit_actor_definition(agents[id],runtime,id,rig)
-	if model=="Fred":fred_skin.apply(id)
+	if model=="ALS":
+		if not als_mannequin.attach(id):_set_status("ALS skin binding failed")
+	elif model=="Fred":fred_skin.apply(id)
 	elif model=="Wilma":
 		root.name="Wilma_%d"%id
 		agents[id]["wilma_eyes"]=wilma_eye_style
@@ -824,6 +829,8 @@ func _remove_homer() -> void:
 	agents.erase(selected)
 	selected = -1 if agents.is_empty() else int(agents.keys()[0])
 
+var actor_ao_ray:=PhysicsRayQueryParameters3D.new()
+var camera_wall_ray:=PhysicsRayQueryParameters3D.new()
 func _update_homer(id:int) -> void:
 	var frames: PackedFloat32Array = runtime.part_frames(id)
 	if frames.size() != rig.size()*7:
@@ -840,6 +847,7 @@ func _update_homer(id:int) -> void:
 			if nodes[i].has_meta("flow_cut") and not runtime.is_severed(id,i):nodes[i].remove_meta("flow_cut")
 		agents[id]["rendered_frames"]=frames
 		if agents[id].has("custom_skeleton"):creator_mods.update_character(agents[id],runtime,id)
+		if agents[id].has("als_skin"):als_mannequin.update(agents[id])
 	var blob:MeshInstance3D=agents[id].get("contact_shadow")
 	var shadow_due:bool=not agents[id].has("ao_frame") or Engine.get_physics_frames()-int(agents[id].get("ao_frame",0))>=(4 if OS.has_feature("mobile") else 2)
 	if is_instance_valid(blob) and shadow_due:
@@ -850,7 +858,9 @@ func _update_homer(id:int) -> void:
 		var feet:Array=agents[id].get("foot_shadows",[])
 		var foot_supported:Array[bool]=[false,false]
 		if contact_shadows and not screen_ao_active and _debug_shell_alpha(id)>0.02:
-			var support:=get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(center+Vector3.UP*0.25,Vector3(center.x,low-1.0,center.z)))
+			var space:PhysicsDirectSpaceState3D=get_world_3d().direct_space_state
+			actor_ao_ray.from=center+Vector3.UP*0.25;actor_ao_ray.to=Vector3(center.x,low-1.0,center.z)
+			var support:=space.intersect_ray(actor_ao_ray)
 			if not support.is_empty() and Vector3(support["normal"]).y>0.65:
 				var ground:Vector3=support["position"]
 				var height:float=maxf(0.0,low-ground.y)
@@ -866,7 +876,8 @@ func _update_homer(id:int) -> void:
 					blob_supported=true
 			for i in range(feet.size()):
 				var foot:Vector3=nodes[[3,6][i]].position
-				var hit:=get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(foot+Vector3.UP*0.12,foot-Vector3.UP*0.45))
+				actor_ao_ray.from=foot+Vector3.UP*0.12;actor_ao_ray.to=foot-Vector3.UP*0.45
+				var hit:=space.intersect_ray(actor_ao_ray)
 				if hit.is_empty() or Vector3(hit["normal"]).y<0.65:continue
 				var at:Vector3=hit["position"]
 				var gap:float=maxf(0.0,foot.y-at.y-0.07)
@@ -889,7 +900,7 @@ func _update_homer(id:int) -> void:
 		if tag.text!=text_now:tag.text=text_now
 	if bool(agents[id].get("fred_skin",false)) or agents[id].get("wilma_eyes", "") == "Fred":
 		fred_skin.refresh_eyes(id)
-	elif face != null and not agents[id].has("custom_skeleton"):
+	elif face != null and not agents[id].has("custom_skeleton") and not agents[id].has("als_skin"):
 		var mood:float=0.0
 		var emotion:=Vector4.ZERO
 		if sandbox!=null:
@@ -1033,11 +1044,13 @@ func _attach_prop_shadow(body:RigidBody3D)->void:
 	shade.top_level=true
 	body.set_meta("ao_shadow",shade)
 
+var prop_ao_ray:=PhysicsRayQueryParameters3D.new()
 func _prop_ao_tick(delta:float)->void:
 	ao_clock+=delta
 	if ao_clock<(0.25 if OS.has_feature("mobile") else 0.10):return
 	ao_clock=0.0
-	if not contact_shadows or screen_ao_active:return
+	if not contact_shadows or screen_ao_active or props.is_empty():return
+	var space:PhysicsDirectSpaceState3D=get_world_3d().direct_space_state
 	for body in props:
 		if not is_instance_valid(body) or not body.has_meta("ao_shadow"):continue
 		var shade:MeshInstance3D=body.get_meta("ao_shadow")
@@ -1045,8 +1058,9 @@ func _prop_ao_tick(delta:float)->void:
 		var at:Vector3=body.global_position
 		if OS.has_feature("mobile") and cam!=null and at.distance_squared_to(cam.global_position)>625.0:
 			_ao_supported(shade,false);continue
-		var q:=PhysicsRayQueryParameters3D.create(at+Vector3.UP*0.1,at-Vector3.UP*(half.length()+0.8),0xffffffff,[body.get_rid()])
-		var hit:=get_world_3d().direct_space_state.intersect_ray(q)
+		prop_ao_ray.from=at+Vector3.UP*0.1;prop_ao_ray.to=at-Vector3.UP*(half.length()+0.8)
+		prop_ao_ray.collision_mask=0xffffffff;prop_ao_ray.exclude=[body.get_rid()]
+		var hit:=space.intersect_ray(prop_ao_ray)
 		if hit.is_empty() or Vector3(hit["normal"]).y<0.65:
 			_ao_supported(shade,false);continue
 		var ground:Vector3=hit["position"]
@@ -1368,6 +1382,16 @@ func _sync_native_network()->void:
 				# Do not clear a new foreign owner's pose. The native short timeout handles handoff.
 				if not foreign and not fighter_animation and not physical_role:creator_mods.Author.stop_idle(runtime,id)
 				a["custom_idle_owned"]=false
+		if agents[id].has("als_skin") and recovery!=null:
+			var physical_role:bool=manual_pose or (sandbox!=null and (sandbox.brain.physical(id) or sandbox.brain.living.motion.owns(id) or sandbox.brain.living.vehicles.owns(id)))
+			var desired:Vector3=native_move_inputs.get(id,Vector3.ZERO)
+			var busy:bool=foreign or fighter_animation or physical_role or (runtime.task_running(id) and not runtime.is_balancing(id))
+			var eligible:bool=not busy and runtime.is_balancing(id) and not runtime.is_fallen(id) and desired.length()<.10 and runtime.velocity(id).length()<.28
+			var idle_frames:=PackedFloat32Array()
+			if eligible:
+				idle_frames=runtime.part_frames(id)
+				eligible=idle_frames.size()==147 and recovery.feet_supported(id,idle_frames) and not recovery.has_cuts(id)
+			als_mannequin.idle_tick(id,eligible,busy,sim_elapsed+float(id)*.73,idle_frames)
 		# Idle supplies a low-priority native muscle target, not a kinematic pose.
 		# Skip foreign animation owners; the native hazard controller can preempt
 		# the arm weights on the very same step.
@@ -1620,8 +1644,8 @@ func _process(delta:float) -> void:
 			sandbox_state.text="HP %.0f · %s · %d" % [agents[sandbox.hero]["health"],item,agents.size()]
 	if refresh_stats and dock_state != null and runtime != null and agents.has(selected):
 		dock_state.text = "%s %d · %s" % [str(agents[selected].get("role","Homer")),selected, "getting up" if recovery != null and recovery.rising(selected) else ("animated movement" if recovery != null and recovery.active(selected) else ("fallen" if runtime.is_fallen(selected) else ("balancing" if runtime.is_balancing(selected) else "active")))]
-	if pause_button != null: pause_button.text = "Pause" if running else "Resume"
-	if mobile_pause_button!=null:mobile_pause_button.text="Ⅱ" if running else "▶"
+	if pause_button != null and refresh_stats: pause_button.text = "Pause" if running else "Resume"
+	if mobile_pause_button!=null and refresh_stats:mobile_pause_button.text="Ⅱ" if running else "▶"
 	if mobile_hud!=null and mobile_hud.visible:
 		var melee:bool=sandbox!=null and sandbox.equipped=="Fists" and sandbox.fighter_loadout not in ["Fighter","Sheriff"]
 		var label:String=sandbox.fighter_loadout.to_upper() if melee else (str(runtime.weapon_name(weapon_idx)).to_upper().trim_prefix("WEAPON_").left(10) if sandbox!=null and sandbox.equipped=="Gun" and weapon_idx>=0 else str(sandbox.equipped).to_upper() if sandbox!=null else "WEAPONS")
@@ -1630,6 +1654,8 @@ func _process(delta:float) -> void:
 			mobile_hud.getup_cooldown=remaining;mobile_hud.queue_redraw()
 		if sandbox!=null and sandbox.equipped=="Gun" and player_mode:label=sandbox.ammo_label()
 		mobile_hud.update_context(str(sandbox.equipped) if sandbox!=null else "Physgun",tool,_holding(),sandbox!=null and sandbox.sprint,melee,label)
+		if sandbox!=null and mobile_hud.crouching!=sandbox.player_tools.crouched:
+			mobile_hud.crouching=sandbox.player_tools.crouched;mobile_hud.queue_redraw()
 		if sandbox!=null and sandbox.hero>=0:
 			var value:float=sandbox.brain.energy(sandbox.hero)
 			if absf(mobile_hud.stamina-value)>0.1:mobile_hud.stamina=value;mobile_hud.queue_redraw()
@@ -1661,7 +1687,8 @@ func _update_camera() -> void:
 		var pivot:Vector3=target+Vector3.UP*0.45
 		var aim:Vector3=pivot+right*mechanisms.shoulder_offset*mechanisms.shoulder_side
 		var desired:Vector3=aim+direction*mechanisms.shoulder_distance
-		var obstruction:Dictionary=get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(pivot,desired))
+		camera_wall_ray.from=pivot;camera_wall_ray.to=desired
+		var obstruction:Dictionary=get_world_3d().direct_space_state.intersect_ray(camera_wall_ray)
 		if not obstruction.is_empty():desired=pivot+(desired-pivot).normalized()*maxf(0.10,pivot.distance_to(obstruction.position)-0.12)
 		cam.global_position=desired;cam.look_at(desired-direction*10.0,Vector3.UP);return
 	cam.position = target+Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance
@@ -1882,6 +1909,7 @@ func _wheel_gesture(kind: String, airborne: bool) -> void:
 		offboard_sandbox.request_gesture("G_BODYTWEAK_NB_CYC_" + kind)
 	else:
 		if offboard_sandbox.core.mode == "Air" or offboard_sandbox.core.mode in ["Catch", "Hang", "Mantle", "Settle"]: return
+		if sandbox.equipped in ["Physgun","Gun","Toolgun"]:_select_wheel_weapon("Fists")
 		offboard_sandbox.request_gesture("GESTURE_" + kind)
 
 func _touch_action(name:String)->void:
@@ -2610,8 +2638,9 @@ func _toggle_camera() -> void:
 	_cancel_physical_controls()
 	if player_mode and sandbox!=null and not taxi_drive:
 		if not free_move and not sandbox.player_tools.first_person:
-			sandbox.player_tools.first_person=true;pitch=0.0;follow=true;_update_camera();return
-		if sandbox.player_tools.first_person:sandbox.player_tools.first_person=false
+			sandbox.player_tools.first_person=true;pitch=0.0;follow=true;_update_camera();sandbox.player_tools.first_person_visual_tick(0.0);return
+		if sandbox.player_tools.first_person:
+			sandbox.player_tools.first_person=false;sandbox.player_tools.first_person_visual_tick(0.0)
 	follow = not follow
 	free_move = not follow
 	if free_move:dock_visible=false
@@ -4364,10 +4393,11 @@ func _draw_bones(id:int,nodes:Array)->void:
 		agents[id]["debug_shell"]=shell
 		_apply_body_palette(id)
 	var actor:Dictionary=agents[id]
-	var imported:bool=actor.has("custom_skeleton") and is_instance_valid(actor.get("custom_model_node"))
+	var imported:bool=(actor.has("custom_skeleton") and is_instance_valid(actor.get("custom_model_node"))) or actor.has("als_skin")
 	if imported:
 		# Keep attachment children (weapons, effects) alive without rendering Homer proxies.
-		actor.custom_model_node.visible=not xray
+		if actor.has("als_skin"):actor.als_skin.mesh.visible=not xray
+		else:actor.custom_model_node.visible=not xray
 		var proxy_debug:bool=ghost and shell>0.02
 		for n in nodes:
 			n.visible=true

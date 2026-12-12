@@ -4,9 +4,8 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://c5o4d0uvc6g4"
 path.s3tc="res://.godot/imported/taxi_Carbadges_misc_U_baseColor.png-c0e1d5928237c4fdf10d489d7e6d2c91.s3tc.ctex"
-path.etc2="res://.godot/imported/taxi_Carbadges_misc_U_baseColor.png-c0e1d5928237c4fdf10d489d7e6d2c91.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"imported_formats": ["s3tc_bptc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -16,7 +15,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/taxi_Carbadges_misc_U_baseColor.png"
-dest_files=["res://.godot/imported/taxi_Carbadges_misc_U_baseColor.png-c0e1d5928237c4fdf10d489d7e6d2c91.s3tc.ctex", "res://.godot/imported/taxi_Carbadges_misc_U_baseColor.png-c0e1d5928237c4fdf10d489d7e6d2c91.etc2.ctex"]
+dest_files=["res://.godot/imported/taxi_Carbadges_misc_U_baseColor.png-c0e1d5928237c4fdf10d489d7e6d2c91.s3tc.ctex"]
 
 [params]
 

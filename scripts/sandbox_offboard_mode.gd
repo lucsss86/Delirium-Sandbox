@@ -1,6 +1,15 @@
 extends RefCounted
 const GripModel=preload("res://scripts/floating_weapon.gd")
 const Core=preload("res://scripts/offboard_core.gd")
+const PlayerPort=preload("res://scripts/als_port/player_controller.gd")
+var player_port
+var als_enabled:=true
+var legacy_movement_steps:=0
+var movement_ray:=PhysicsRayQueryParameters3D.new()
+func set_als_enabled(on:bool)->void:
+	als_enabled=on
+	if player_port!=null:player_port.suspend()
+	clear_stance();last_clip="";clip_blend=0.0
 const PoseBank=preload("res://scripts/offboard_pose_bank.gd")
 const Emotes=preload("res://scripts/offboard_emotes.gd")
 const Melee=preload("res://scripts/team_fighters.gd")
@@ -89,7 +98,7 @@ func toggle_flight()->void:
 		flying=false;core.velocity=flight_velocity;core.mode="Air";core.air_time=0.0;core.begin_air(feet,query,false)
 		host._set_status("Flight off")
 	elif owns(host.sandbox.hero):
-		flying=true;flight_velocity=core.velocity;flight_pose_age=0.0;flight_enter_pose=previous_pose.duplicate();clear_stance();gesture="";emotes.reset();host._set_status("Creative flight")
+		flying=true;player_port.suspend();flight_velocity=core.velocity;flight_pose_age=0.0;flight_enter_pose=previous_pose.duplicate();clear_stance();gesture="";emotes.reset();host._set_status("Creative flight")
 func set_pose_held(on:bool)->void:
 	pose_held=on
 	if not on and pose_applied:_release_held_pose(physical_actor if physical_actor>=0 else actor)
@@ -509,7 +518,7 @@ func lower_body_ik(f:PackedFloat32Array,eligible:bool,_normal:Vector3,root_step:
 	return f
 func _init(studio)->void:
 	host=studio
-	core=Core.new()
+	core=Core.new();player_port=PlayerPort.new(self)
 func ready()->bool:
 	if not pose_bank.ready():return false
 	index=pose_bank.clips
@@ -517,6 +526,7 @@ func ready()->bool:
 func owns(id:int)->bool:
 	return (owned or special_pose) and actor==id and host.recovery.active(id) and host.recovery.states[id].get("kind","") in ["offboard","offboard_special"]
 func leave()->void:
+	if player_port!=null:player_port.leave()
 	_end_shot_control();_leave_special(actor)
 	if host.mechanisms!=null:host.mechanisms.advanced.leave_seat()
 	_release_held_pose(physical_actor if physical_actor>=0 else actor)
@@ -528,6 +538,7 @@ func leave()->void:
 	if is_instance_valid(health):health.hide()
 func interrupt(id:int)->void:
 	if id!=actor:return
+	if player_port!=null:player_port.suspend()
 	if owns(id):
 		_sanitize_handoff(id);host.recovery.cancel(id)
 	flying=false
@@ -537,6 +548,7 @@ func request_physical(dive:bool)->void:
 func request_active_physical()->void:
 	if host.session_mode==5:physical_requested=2
 func _begin_physical(id:int,kind:int)->void:
+	if player_port!=null:player_port.suspend()
 	var dive:bool=kind==1
 	var active:bool=kind==2
 	if not host.sandbox._alive(id) or host.recovery.shot_locked(id) or host.recovery.rising(id):return
@@ -717,10 +729,14 @@ func query(a:Vector3,b:Vector3,radius:float)->Dictionary:
 		for axis in [Vector3.RIGHT,Vector3.UP,Vector3.BACK]:
 			offsets.append(axis*radius);offsets.append(-axis*radius)
 	var best:Dictionary={};var dist:=INF
+	var space:PhysicsDirectSpaceState3D=host.get_world_3d().direct_space_state
 	for o in offsets:
-		var hit:Dictionary=host.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a+o,b+o))
-		if not hit.is_empty() and a.distance_squared_to(hit.position-o)<dist:
-			dist=a.distance_squared_to(hit.position-o);best=hit.duplicate();best.position-=o
+		movement_ray.from=a+o;movement_ray.to=b+o
+		var hit:Dictionary=space.intersect_ray(movement_ray)
+		if not hit.is_empty():
+			var distance:float=a.distance_squared_to(hit.position-o)
+			if distance<dist:
+				dist=distance;best=hit;best.position-=o
 	return best
 func native(v:Vector3)->Vector3:return Vector3(v.x,-v.z,v.y)
 func world(v:Vector3)->Vector3:return Vector3(v.x,v.z,-v.y)
@@ -734,8 +750,16 @@ func desc(r:Array,i:int,root:int)->bool:
 	return false
 func subtree(f:PackedFloat32Array,part:int,q:Quaternion,r:Array)->PackedFloat32Array:
 	var p:Vector3=joint(f,part,r);var out:=f.duplicate()
+	# Physical rigs are normally parent-first. Propagate membership in one pass
+	# instead of walking up to the pelvis separately for every part.
+	var mask:int=1<<part;var ordered:=true
+	for i in range(1,21):
+		var parent:int=int(r[i].get("parent",-1))
+		if parent>=i:ordered=false;break
+		if parent>=0 and (mask&(1<<parent))!=0:mask|=1<<i
 	for i in range(21):
-		if desc(r,i,part):host.recovery._write(out,i,p+q*(host.recovery._p(f,i)-p),(q*host.recovery._q(f,i)).normalized())
+		if ((mask&(1<<i))!=0 if ordered else desc(r,i,part)):
+			host.recovery._write(out,i,p+q*(host.recovery._p(f,i)-p),(q*host.recovery._q(f,i)).normalized())
 	return out
 func retarget(clip:String,t:float,loop:bool,layer:String="",layer_time:float=0.0,layer_weight:float=0.0,channel:Dictionary={})->PackedFloat32Array:
 	return pose_bank.retarget(host.agents[actor]["rig"],clip,t,loop,feet,core.yaw,layer,layer_time,layer_weight,channel)
@@ -790,7 +814,7 @@ func _fit_two_hand_grip(f:PackedFloat32Array,rig:Array,name:String,grip:Vector3,
 	return grip
 func weapon_direction(_f:PackedFloat32Array)->Vector3:
 	return aim_direction
-func aim_weapon_pose(f:PackedFloat32Array)->PackedFloat32Array:
+func aim_weapon_pose(f:PackedFloat32Array,source_grip:Vector3=Vector3.INF)->PackedFloat32Array:
 	var r:Array=host.agents[actor]["rig"]
 	if host.runtime.is_severed(actor,20) or host.runtime.is_severed(actor,19) or host.runtime.is_severed(actor,18):return f
 	var brain=host.sandbox.brain
@@ -830,7 +854,7 @@ func aim_weapon_pose(f:PackedFloat32Array)->PackedFloat32Array:
 			"shotgun":hold=Vector3(0.21,-0.06,0.085)
 			"ak47","rifle":hold=Vector3(0.23,-0.045,0.085)
 			"sniper":hold=Vector3(0.24,0.01,0.065)
-	var grip:Vector3=shoulder+want*hold.x+side*hold.y-up*hold.z
+	var grip:Vector3=source_grip if source_grip.is_finite() else shoulder+want*hold.x+side*hold.y-up*hold.z
 	# First-person ready pose: raise and extend the actual grip, not the camera or gun mesh.
 	# IK retains bone lengths and the supporting hand follows the same weapon transform.
 	if host.sandbox.player_tools.first_person:
@@ -1169,6 +1193,8 @@ func tick(move:Vector2,dt:float)->void:
 			var time:float=clampf(delta.dot(relative)/relative.length_squared(),0,0.22)
 			if time>0 and (delta-relative*time).length()<0.6:
 				interrupt(id);return
+	if als_enabled and player_port.tick(move,dt):return
+	legacy_movement_steps+=1
 	var armed:bool=host.sandbox.equipped in ["Physgun","Gun","Toolgun"]
 	if host.sandbox.equipped!="Gun":brain.player_fire_pending=false;brain.player_fire_at=Vector3.INF
 	var forward:=Vector3(-sin(host.yaw),0,-cos(host.yaw));var right:=Vector3(cos(host.yaw),0,-sin(host.yaw))
