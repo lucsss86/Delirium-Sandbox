@@ -1,5 +1,6 @@
 extends RefCounted
 ## Board-free adapter for original Shove and gesture channel data.
+static var cached_data:Dictionary={}
 var data:Dictionary={}
 var bank
 var action:Dictionary={}
@@ -10,10 +11,13 @@ var gesture_base:String=""
 var gesture_phase:String=""
 var gesture_time:float=0.0
 var gesture_stop:bool=false
+static func shared_data()->Dictionary:
+	if cached_data.is_empty():
+		var source:Variant=JSON.parse_string(preload("res://scripts/lossless_asset.gd").text("res://assets/offboard/combat_emotes.json"))
+		if source is Dictionary:cached_data=source
+	return cached_data
 func _init(pose_bank)->void:
-	bank=pose_bank
-	var source:Variant=JSON.parse_string(preload("res://scripts/lossless_asset.gd").text("res://assets/offboard/combat_emotes.json"))
-	if source is Dictionary:data=source
+	bank=pose_bank;data=shared_data()
 func reset()->void:
 	action.clear();queued_angle=-1.0;ready_requested=false;ready_time=0.0;gesture_base="";gesture_phase="";gesture_time=0.0;gesture_stop=false
 func duration(clip:String)->float:
